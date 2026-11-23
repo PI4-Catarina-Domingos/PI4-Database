@@ -16,8 +16,60 @@ export function validateTarget(value) {
   return value;
 }
 
-export async function migrate(connectionString, directory = fileURLToPath(new URL('../migrations/', import.meta.url))) {
-  const client = new pg.Client({ connectionString: validateTarget(connectionString),
+export function validateNeonTarget(value) {
+  if (!value) throw new Error('NEON_DATABASE_URL em falta.');
+  let url;
+  try { url = new URL(value); } catch { throw new Error('NEON_DATABASE_URL inválido.'); }
+
+  const queryKeys = [...url.searchParams.keys()];
+  const forbiddenQueryKeys = new Set([
+    'host', 'hostaddr', 'port', 'user', 'password', 'database', 'dbname',
+    'ssl', 'sslcert', 'sslkey', 'sslrootcert', 'sslnegotiation', 'uselibpqcompat',
+  ]);
+  let databaseName = '';
+  try { databaseName = decodeURIComponent(url.pathname.slice(1)); } catch { /* invalid path */ }
+
+  if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
+      !url.hostname.endsWith('.neon.tech') ||
+      (url.port !== '' && url.port !== '5432') ||
+      !url.username || !url.password ||
+      !databaseName || /[\\/\0]/.test(databaseName) ||
+      value.includes('#') ||
+      url.searchParams.getAll('sslmode').length !== 1 ||
+      !['require', 'verify-full'].includes(url.searchParams.get('sslmode') ?? '') ||
+      queryKeys.some(key => forbiddenQueryKeys.has(key.toLowerCase()) ||
+        (key.toLowerCase() === 'sslmode' && key !== 'sslmode'))) {
+    throw new Error('NEON_DATABASE_URL inválido: exige PostgreSQL Neon, credenciais, base de dados e TLS seguro.');
+  }
+  return value;
+}
+
+export function selectDatabaseTarget(env = process.env) {
+  const target = env.DB_TARGET ?? 'local';
+  if (target === 'local') {
+    return { target, connectionString: validateTarget(env.DATABASE_URL) };
+  }
+  if (target === 'neon') {
+    return { target, connectionString: validateNeonTarget(env.NEON_DATABASE_URL) };
+  }
+  throw new Error('DB_TARGET inválido: usar local ou neon.');
+}
+
+export function clientConfigForTarget(target, connectionString) {
+  if (target === 'local') {
+    return { connectionString: validateTarget(connectionString) };
+  }
+  if (target === 'neon') {
+    const url = new URL(validateNeonTarget(connectionString));
+    // A URL não pode substituir o TLS verificado passado explicitamente ao pg.Client.
+    url.searchParams.delete('sslmode');
+    return { connectionString: url.toString(), ssl: { rejectUnauthorized: true } };
+  }
+  throw new Error('DB_TARGET inválido: usar local ou neon.');
+}
+
+export async function migrate(connectionString, directory = fileURLToPath(new URL('../migrations/', import.meta.url)), target = 'local') {
+  const client = new pg.Client({ ...clientConfigForTarget(target, connectionString),
     connectionTimeoutMillis: 3000, statement_timeout: 10000 });
   await client.connect();
   try {
@@ -52,6 +104,12 @@ export async function migrate(connectionString, directory = fileURLToPath(new UR
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  try { console.log(JSON.stringify({ applied: await migrate(process.env.DATABASE_URL) })); }
-  catch { console.error('MIGRATION_FAILED: verificar destino local, ligação e integridade das migrações.'); process.exitCode = 1; }
+  try {
+    const { target, connectionString } = selectDatabaseTarget(process.env);
+    const applied = await migrate(connectionString, undefined, target);
+    console.log(JSON.stringify({ target, applied }));
+  } catch {
+    console.error('MIGRATION_FAILED: verificar destino, ligação e integridade das migrações.');
+    process.exitCode = 1;
+  }
 }
