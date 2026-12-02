@@ -62,6 +62,10 @@ REVOKE UPDATE, DELETE, TRUNCATE ON pi4.admin_audit_events FROM pi4_runtime_devel
 REVOKE TEMPORARY ON DATABASE neondb FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA pi4 FROM PUBLIC, pi4_runtime_development;
+-- O CHECK de changed_fields invoca esta função durante INSERT; é a única rotina
+-- executável pelo runtime e é IMMUTABLE, STRICT, sem SECURITY DEFINER.
+GRANT EXECUTE ON FUNCTION pi4.admin_audit_changed_fields_valid(text, text, jsonb)
+TO pi4_runtime_development;
 
 REVOKE CREATE ON DATABASE neondb FROM pi4_runtime_development;
 REVOKE CREATE ON SCHEMA pi4 FROM pi4_runtime_development;
@@ -302,8 +306,17 @@ BEGIN
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'pi4'
       AND has_function_privilege('pi4_runtime_development', p.oid, 'EXECUTE')
+      AND p.oid <> 'pi4.admin_audit_changed_fields_valid(text,text,jsonb)'::regprocedure
   ) THEN
-    RAISE EXCEPTION 'O role de runtime pode executar rotinas no schema pi4';
+    RAISE EXCEPTION 'O role de runtime pode executar uma rotina não autorizada no schema pi4';
+  END IF;
+
+  IF NOT has_function_privilege(
+    'pi4_runtime_development',
+    'pi4.admin_audit_changed_fields_valid(text,text,jsonb)',
+    'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'Falta EXECUTE na validação obrigatória de changed_fields';
   END IF;
 
   IF NOT EXISTS (

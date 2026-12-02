@@ -73,13 +73,26 @@ try {
   });
 
   const connection = `postgresql://pi4test:${password}@127.0.0.1:${port}/pi4_test`;
-  assert.deepEqual(await migrate(connection, migrationsDir), [
+  assert.deepEqual(await migrate(connection, migrationsDir, 'local', '004_doctors_status.sql'), [
     '001_order_capture.sql',
     '002_auth_sessions.sql',
     '003_doctors.sql',
     '004_doctors_status.sql',
-    '005_admin_audit.sql',
   ]);
+  const gateClient = new pg.Client({ connectionString: connection });
+  await gateClient.connect();
+  try {
+    const gated = await gateClient.query(
+      "SELECT to_regclass('pi4.admin_audit_events') AS audit_table",
+    );
+    assert.deepEqual(gated.rows, [{ audit_table: null }]);
+  } finally {
+    await gateClient.end();
+  }
+  assert.deepEqual(
+    await migrate(connection, migrationsDir, 'local', '005_admin_audit.sql'),
+    ['005_admin_audit.sql'],
+  );
   assert.deepEqual(await migrate(connection, migrationsDir), []);
 
   const client = new pg.Client({ connectionString: connection });
@@ -255,10 +268,10 @@ try {
       await rejectsWithCode(runtime.query('SELECT * FROM pi4.schema_migrations'), '42501');
       await rejectsWithCode(runtime.query('CREATE TABLE pi4.unauthorized(id integer)'), '42501');
       await rejectsWithCode(runtime.query('CREATE TEMP TABLE unauthorized(id integer)'), '42501');
-      await rejectsWithCode(
-        runtime.query("SELECT pi4.admin_audit_changed_fields_valid('DOCTOR','UPDATE','[\"name\"]')"),
-        '42501',
+      const runtimeValidation = await runtime.query(
+        "SELECT pi4.admin_audit_changed_fields_valid('DOCTOR','UPDATE','[\"name\"]') AS valid",
       );
+      assert.deepEqual(runtimeValidation.rows, [{ valid: true }]);
     } finally {
       await runtime.end();
     }

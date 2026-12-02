@@ -28,7 +28,7 @@ BEGIN
     RETURN false;
   END IF;
 
-  IF NOT CASE target_entity_type
+  IF NOT (CASE target_entity_type
     WHEN 'USER' THEN target_changed_fields <@
       '["email", "display_name", "role_code", "active", "clinic_id", "can_create_orders", "can_create_works"]'::jsonb
     WHEN 'COLLABORATOR' THEN target_changed_fields <@
@@ -36,7 +36,7 @@ BEGIN
     WHEN 'DOCTOR' THEN target_changed_fields <@
       '["name", "email", "phone", "license_number", "specialty", "active", "clinic_ids"]'::jsonb
     ELSE false
-  END THEN
+  END) THEN
     RETURN false;
   END IF;
 
