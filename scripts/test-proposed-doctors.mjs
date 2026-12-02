@@ -73,7 +73,19 @@ try {
   });
 
   const connection = `postgresql://pi4test:${password}@127.0.0.1:${port}/pi4_test`;
-  assert.deepEqual(await migrate(connection, migrationsDir, 'local', '004_doctors_status.sql'), [
+  const ownerPassword = randomBytes(32).toString('hex');
+  const ownerConnection = `postgresql://pi4_release_test_owner:${ownerPassword}@127.0.0.1:${port}/pi4_test`;
+  const bootstrap = new pg.Client({ connectionString: connection });
+  await bootstrap.connect();
+  try {
+    await bootstrap.query(
+      `CREATE ROLE pi4_release_test_owner LOGIN CREATEROLE NOSUPERUSER PASSWORD '${ownerPassword}'`,
+    );
+    await bootstrap.query('ALTER DATABASE pi4_test OWNER TO pi4_release_test_owner');
+  } finally {
+    await bootstrap.end();
+  }
+  assert.deepEqual(await migrate(ownerConnection, migrationsDir, 'local', '004_doctors_status.sql'), [
     '001_order_capture.sql',
     '002_auth_sessions.sql',
     '003_doctors.sql',
@@ -90,10 +102,10 @@ try {
     await gateClient.end();
   }
   assert.deepEqual(
-    await migrate(connection, migrationsDir, 'local', '005_admin_audit.sql'),
+    await migrate(ownerConnection, migrationsDir, 'local', '005_admin_audit.sql'),
     ['005_admin_audit.sql'],
   );
-  assert.deepEqual(await migrate(connection, migrationsDir), []);
+  assert.deepEqual(await migrate(ownerConnection, migrationsDir), []);
 
   const client = new pg.Client({ connectionString: connection });
   await client.connect();
@@ -210,6 +222,40 @@ try {
       has_occurred_at: true,
     }]);
 
+    const publicAclSql = `
+      SELECT
+        EXISTS (
+          SELECT 1
+          FROM pg_database database_record
+          CROSS JOIN LATERAL aclexplode(
+            COALESCE(database_record.datacl, acldefault('d', database_record.datdba))
+          ) acl
+          WHERE database_record.datname = 'pi4_test'
+            AND acl.grantee = 0
+            AND acl.privilege_type = 'TEMPORARY'
+        ) AS public_temporary,
+        EXISTS (
+          SELECT 1
+          FROM pg_namespace namespace_record
+          CROSS JOIN LATERAL aclexplode(
+            COALESCE(namespace_record.nspacl, acldefault('n', namespace_record.nspowner))
+          ) acl
+          WHERE namespace_record.nspname = 'public'
+            AND acl.grantee = 0
+            AND acl.privilege_type = 'CREATE'
+        ) AS public_schema_create,
+        COALESCE((
+          SELECT jsonb_agg(p.oid::regprocedure::text ORDER BY p.oid::regprocedure::text)
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+          CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+          WHERE n.nspname = 'pi4'
+            AND acl.grantee = 0
+            AND acl.privilege_type = 'EXECUTE'
+        ), '[]'::jsonb) AS public_function_executes
+    `;
+    const publicAclBefore = await client.query(publicAclSql);
+
     const roleProposal = await readFile(
       path.join(root, 'proposals', '2026-12-01-neon-runtime-role.sql'),
       'utf8',
@@ -221,12 +267,53 @@ try {
     const blockEnd = roleProposal.indexOf(blockEndMarker, blockStart);
     assert.ok(markerIndex >= 0 && blockStart >= 0 && blockEnd > blockStart);
     const localRoleSql = roleProposal.slice(blockStart, blockEnd).replaceAll('neondb', 'pi4_test');
-    await client.query(localRoleSql);
-
     const runtimePassword = randomBytes(32).toString('hex');
-    await client.query(
-      `ALTER ROLE pi4_runtime_development LOGIN PASSWORD '${runtimePassword}'`,
-    );
+    const owner = new pg.Client({ connectionString: ownerConnection });
+    await owner.connect();
+    try {
+      await owner.query(localRoleSql);
+      const membership = await owner.query(`
+        SELECT member::regrole::text, admin_option, inherit_option, set_option
+        FROM pg_auth_members
+        WHERE roleid = 'pi4_runtime_development'::regrole
+      `);
+      assert.deepEqual(membership.rows, [{
+        member: 'pi4_release_test_owner',
+        admin_option: true,
+        inherit_option: false,
+        set_option: false,
+      }]);
+      await owner.query(
+        `ALTER ROLE pi4_runtime_development LOGIN PASSWORD '${runtimePassword}'`,
+      );
+    } finally {
+      await owner.end();
+    }
+    const publicAclAfter = await client.query(publicAclSql);
+    assert.deepEqual(publicAclAfter.rows, publicAclBefore.rows);
+
+    const effectiveResiduals = await client.query(`
+      SELECT
+        has_database_privilege('pi4_runtime_development', 'pi4_test', 'TEMPORARY') AS effective_temporary,
+        has_schema_privilege('pi4_runtime_development', 'public', 'CREATE') AS effective_public_create,
+        EXISTS (
+          SELECT 1
+          FROM pg_database database_record
+          CROSS JOIN LATERAL aclexplode(
+            COALESCE(database_record.datacl, acldefault('d', database_record.datdba))
+          ) acl
+          JOIN pg_roles role_record ON role_record.oid = acl.grantee
+          WHERE database_record.datname = 'pi4_test'
+            AND role_record.rolname = 'pi4_runtime_development'
+            AND acl.privilege_type = 'TEMPORARY'
+        ) AS direct_temporary
+    `);
+    assert.deepEqual(effectiveResiduals.rows, [{
+      effective_temporary: publicAclBefore.rows[0].public_temporary,
+      effective_public_create: false,
+      direct_temporary: false,
+    }]);
+
     const runtime = new pg.Client({
       connectionString: `postgresql://pi4_runtime_development:${runtimePassword}@127.0.0.1:${port}/pi4_test`,
     });
@@ -267,7 +354,12 @@ try {
       await rejectsWithCode(runtime.query('TRUNCATE pi4.admin_audit_events'), '42501');
       await rejectsWithCode(runtime.query('SELECT * FROM pi4.schema_migrations'), '42501');
       await rejectsWithCode(runtime.query('CREATE TABLE pi4.unauthorized(id integer)'), '42501');
-      await rejectsWithCode(runtime.query('CREATE TEMP TABLE unauthorized(id integer)'), '42501');
+      if (effectiveResiduals.rows[0].effective_temporary) {
+        await runtime.query('CREATE TEMP TABLE inherited_public_temporary(id integer)');
+        await runtime.query('DROP TABLE inherited_public_temporary');
+      } else {
+        await rejectsWithCode(runtime.query('CREATE TEMP TABLE unauthorized(id integer)'), '42501');
+      }
       const runtimeValidation = await runtime.query(
         "SELECT pi4.admin_audit_changed_fields_valid('DOCTOR','UPDATE','[\"name\"]') AS valid",
       );

@@ -1,6 +1,6 @@
 -- PROPOSTA NÃO APLICADA. Executar em psql como owner, na Neon development confirmada.
 -- O comando \password pede o segredo de forma protegida; não o guardar neste ficheiro.
--- REVOKE sobre PUBLIC altera privilégios ambiente da base e exige aprovação explícita.
+-- Não altera ACLs de PUBLIC nem privilégios pertencentes aos restantes utilizadores.
 \set ON_ERROR_STOP on
 
 DO $$
@@ -14,6 +14,8 @@ $$;
 
 -- ISOLATED_TEST_BEGIN: o teste local extrai exatamente este bloco e substitui só o nome da base.
 BEGIN;
+
+SET LOCAL createrole_self_grant = '';
 
 DO $$
 BEGIN
@@ -57,19 +59,18 @@ GRANT INSERT (
 ) ON pi4.admin_audit_events TO pi4_runtime_development;
 REVOKE UPDATE, DELETE, TRUNCATE ON pi4.admin_audit_events FROM pi4_runtime_development;
 
--- PostgreSQL concede TEMPORARY à PUBLIC por omissão; sem este REVOKE o role teria
--- esse privilégio efetivo mesmo sem um GRANT direto. O owner conserva privilégios implícitos.
-REVOKE TEMPORARY ON DATABASE neondb FROM PUBLIC;
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA pi4 FROM PUBLIC, pi4_runtime_development;
--- O CHECK de changed_fields invoca esta função durante INSERT; é a única rotina
--- executável pelo runtime e é IMMUTABLE, STRICT, sem SECURITY DEFINER.
+-- Estes REVOKE removem apenas GRANTs diretos. PostgreSQL não tem DENY: privilégios
+-- concedidos a PUBLIC continuam efetivos e são verificados/documentados abaixo.
+REVOKE TEMPORARY ON DATABASE neondb FROM pi4_runtime_development;
+REVOKE CREATE ON SCHEMA public FROM pi4_runtime_development;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA pi4 FROM pi4_runtime_development;
+-- O CHECK de changed_fields invoca esta função durante INSERT. É o único
+-- EXECUTE direto, IMMUTABLE e STRICT, sem SECURITY DEFINER.
 GRANT EXECUTE ON FUNCTION pi4.admin_audit_changed_fields_valid(text, text, jsonb)
 TO pi4_runtime_development;
 
 REVOKE CREATE ON DATABASE neondb FROM pi4_runtime_development;
 REVOKE CREATE ON SCHEMA pi4 FROM pi4_runtime_development;
-REVOKE CREATE ON SCHEMA public FROM pi4_runtime_development;
 ALTER ROLE pi4_runtime_development SET search_path = pg_catalog, pi4;
 
 -- Verificações bloqueantes e atómicas enquanto o role ainda está NOLOGIN.
@@ -95,10 +96,22 @@ BEGIN
   END IF;
 
   IF EXISTS (
-    SELECT 1 FROM pg_auth_members
-    WHERE member = runtime_oid OR roleid = runtime_oid
+    SELECT 1
+    FROM pg_auth_members membership
+    JOIN pg_roles grantor ON grantor.oid = membership.grantor
+    WHERE membership.member = runtime_oid
+       OR (
+         membership.roleid = runtime_oid
+         AND NOT (
+           membership.member = current_user::regrole
+           AND grantor.rolsuper
+           AND membership.admin_option
+           AND NOT membership.inherit_option
+           AND NOT membership.set_option
+         )
+       )
   ) THEN
-    RAISE EXCEPTION 'O role de runtime participa numa hierarquia de roles';
+    RAISE EXCEPTION 'O role de runtime tem uma associação fora do grant automático ao criador';
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_database WHERE datdba = runtime_oid)
@@ -111,10 +124,26 @@ BEGIN
 
   IF NOT has_database_privilege('pi4_runtime_development', 'neondb', 'CONNECT')
      OR has_database_privilege('pi4_runtime_development', 'neondb', 'CREATE')
-     OR has_database_privilege('pi4_runtime_development', 'neondb', 'TEMPORARY')
-     OR has_schema_privilege('pi4_runtime_development', 'pi4', 'CREATE')
-     OR has_schema_privilege('pi4_runtime_development', 'public', 'CREATE') THEN
+     OR EXISTS (
+       SELECT 1
+       FROM pg_namespace
+       WHERE nspname !~ '^pg_(toast_)?temp_[0-9]+$'
+         AND has_schema_privilege('pi4_runtime_development', oid, 'CREATE')
+     ) THEN
     RAISE EXCEPTION 'Privilégios efetivos inesperados na base ou nos schemas';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_database database_record
+    CROSS JOIN LATERAL aclexplode(
+      COALESCE(database_record.datacl, acldefault('d', database_record.datdba))
+    ) acl
+    WHERE database_record.datname = 'neondb'
+      AND acl.grantee = runtime_oid
+      AND acl.privilege_type = 'TEMPORARY'
+  ) THEN
+    RAISE EXCEPTION 'O role de runtime recebeu TEMPORARY diretamente';
   END IF;
 
   IF EXISTS (
@@ -195,6 +224,7 @@ $$;
 -- com a allowlist integral, em vez de verificar apenas a presença dos GRANTs esperados.
 DO $$
 DECLARE
+  runtime_oid oid;
   relation_record record;
   column_record record;
   object_record record;
@@ -220,6 +250,10 @@ DECLARE
     'id', 'actor_user_id', 'entity_type', 'entity_id', 'operation', 'changed_fields'
   ];
 BEGIN
+  SELECT oid INTO runtime_oid
+  FROM pg_roles
+  WHERE rolname = 'pi4_runtime_development';
+
   FOR relation_record IN
     SELECT c.oid, c.relname
     FROM pg_class c
@@ -229,7 +263,7 @@ BEGIN
     ORDER BY c.relname
   LOOP
     FOREACH privilege_name IN ARRAY ARRAY[
-      'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'
+      'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN'
     ]
     LOOP
       expected := CASE privilege_name
@@ -304,9 +338,33 @@ BEGIN
     SELECT 1
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+    WHERE n.nspname = 'pi4'
+      AND acl.grantee = runtime_oid
+      AND acl.privilege_type = 'EXECUTE'
+      AND p.oid <> 'pi4.admin_audit_changed_fields_valid(text,text,jsonb)'::regprocedure
+  ) THEN
+    RAISE EXCEPTION 'O role de runtime recebeu EXECUTE direto numa rotina não autorizada';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'pi4'
       AND has_function_privilege('pi4_runtime_development', p.oid, 'EXECUTE')
-      AND p.oid <> 'pi4.admin_audit_changed_fields_valid(text,text,jsonb)'::regprocedure
+      AND NOT (
+        p.oid = 'pi4.admin_audit_changed_fields_valid(text,text,jsonb)'::regprocedure
+        OR (
+          p.oid IN (
+            to_regprocedure('pi4.ensure_order_has_works()'),
+            to_regprocedure('pi4.ensure_work_has_stages()'),
+            to_regprocedure('pi4.reject_snapshot_mutation()'),
+            to_regprocedure('pi4.lock_stage_type()')
+          )
+          AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
+        ) IS TRUE
+      )
   ) THEN
     RAISE EXCEPTION 'O role de runtime pode executar uma rotina não autorizada no schema pi4';
   END IF;
