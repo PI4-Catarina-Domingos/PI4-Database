@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  AUTHORIZED_NEON_BRANCH_ID,
+  assertNeonIdentity,
   clientConfigForTarget,
   selectDatabaseTarget,
+  selectMigrationTarget,
   validateNeonTarget,
+  validateMigrationNames,
   validateTarget,
 } from '../scripts/migrate.mjs';
 
@@ -87,4 +91,26 @@ test('cliente Neon força validação TLS e remove sslmode que poderia substitui
 
 test('cliente local mantém a URL e não ativa opções TLS remotas', () => {
   assert.deepEqual(clientConfigForTarget('local', localUrl), { connectionString: localUrl });
+});
+
+test('target de migration aceita CLI ou ambiente sem ambiguidades', () => {
+  assert.equal(selectMigrationTarget(['--to', '004_doctors_status.sql'], {}), '004_doctors_status.sql');
+  assert.equal(selectMigrationTarget(['--to=005_admin_audit.sql'], {}), '005_admin_audit.sql');
+  assert.equal(selectMigrationTarget([], { MIGRATION_TARGET: '004_doctors_status.sql' }), '004_doctors_status.sql');
+  assert.throws(() => selectMigrationTarget(['--to'], {}));
+  assert.throws(() => selectMigrationTarget(['--unknown'], {}));
+  assert.throws(() => selectMigrationTarget(['--to=004_doctors_status.sql'], { MIGRATION_TARGET: '005_admin_audit.sql' }));
+});
+
+test('plano recusa ordinais duplicados e targets inexistentes', () => {
+  const names = ['001_base.sql', '002_auth.sql', '003_doctors.sql', '004_doctors_status.sql'];
+  assert.deepEqual(validateMigrationNames(names, '003_doctors.sql'), names.slice(0, 3));
+  assert.throws(() => validateMigrationNames(['001_base.sql', '003_a.sql', '003_b.sql']));
+  assert.throws(() => validateMigrationNames(names, '005_missing.sql'));
+});
+
+test('identidade Neon aceita exclusivamente a branch development autorizada', () => {
+  assert.doesNotThrow(() => assertNeonIdentity('neondb', AUTHORIZED_NEON_BRANCH_ID));
+  assert.throws(() => assertNeonIdentity('neondb', 'br-production'));
+  assert.throws(() => assertNeonIdentity('other', AUTHORIZED_NEON_BRANCH_ID));
 });
