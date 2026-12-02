@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Encomenda · PI4{% endblock %}
+{% block content %}
+<p><a href="{% url 'backoffice:lista_encomendas' %}">← Voltar às encomendas</a></p>
+<h1>Encomenda</h1>
+<section class="card">
+  <h2>{{ encomenda.patient_name }}</h2>
+  <p><strong>Médico:</strong> {{ encomenda.doctor_name }}</p>
+  <p><strong>Clínica:</strong> {% if encomenda.clinic %}{{ encomenda.clinic.name }}{% else %}Não associada{% endif %}</p>
+  <p><strong>Estado:</strong> {{ encomenda.get_status_display }}</p>
+  <p><strong>Criada em:</strong> {{ encomenda.created_at|date:"d/m/Y H:i" }}</p>
+  <p class="muted">Referência: {{ encomenda.id }}</p>
+</section>
+<h2>Trabalhos</h2>
+{% for trabalho in encomenda.works.all %}
+  <section class="card">
+    <h3>{{ trabalho.type_name_snapshot }}</h3>
+    <ol class="stage-list">
+      {% for etapa in trabalho.stages.all %}<li>{{ etapa.name_snapshot }}</li>
+      {% empty %}<li class="muted">Sem etapas registadas.</li>{% endfor %}
+    </ol>
+  </section>
+{% empty %}<section class="card"><p>Esta encomenda ainda não tem trabalhos associados.</p></section>{% endfor %}
+{% endblock %}

@@ -10,7 +10,7 @@ Estado em 12/11/2026: esquema mínimo para ensaio local de persistência, autori
 
 A encomenda guarda nomes obrigatórios de médico/paciente, clínica opcional e instante técnico. Nomes não são únicos nem geram cadastros. Uma clínica não exige conta. Cada trabalho guarda nome do tipo e etapas copiadas; alterações do catálogo não afetam os snapshots. UUIDs são gerados pela API, sem extensão PostgreSQL necessária.
 
-A migração `migrations/001_order_capture.sql` cria PKs/FKs, posições únicas, verificações de nomes, triggers diferidas que exigem trabalhos e etapas no commit, proteção de snapshots e coordenação de locks com edições de etapas do catálogo. Não inclui estados, prazos, urgência, entrega, anatomia, sessões ou autoria. Os dados não são apagados automaticamente; a política de retenção continua pendente.
+A migração `migrations/001_order_capture.sql` cria PKs/FKs, posições únicas, verificações de nomes, triggers diferidas que exigem trabalhos e etapas no commit, proteção de snapshots e coordenação de locks com edições de etapas do catálogo. A migration `005_order_status.sql` acrescenta estado à encomenda e limita as transições a `Novo` → `Por aceitar` → `Aceite` → `Em processamento` → `Concluído`; encomendas existentes recebem `Novo`. Não acrescenta prazos, urgência, entrega, anatomia, histórico de alterações ou autoria. Os dados não são apagados automaticamente; a política de retenção continua pendente.
 
 ## Instalação e migração
 
@@ -76,6 +76,28 @@ Não concluir DB-01/02/03 integralmente com este incremento. O modelo definitivo
 
 Nenhum push, Issue, alteração remota ou migração no servidor DIESTGV foi realizado.
 
+## Backoffice Django local
+
+O backoffice Django é uma interface de consulta ao esquema `pi4`: lista encomendas com pesquisa e filtro por estado e mostra os trabalhos e etapas guardados. As páginas exigem uma conta Django da equipa (`is_staff`). Os modelos Django são `managed = False`; o esquema clínico continua a ser criado exclusivamente pelas migrations SQL. As contas e sessões do Django são guardadas numa base SQLite local, separada dos dados clínicos. A ligação PostgreSQL usa a role `pi4_runtime` e os grants de leitura acima. Django não carrega `.env` automaticamente; define as variáveis `PI4_DB_*` no ambiente antes de iniciar o servidor.
+
+Com Python, instalar as dependências e preparar as tabelas locais de autenticação:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python manage.py migrate
+python manage.py createsuperuser
+```
+
+Configurar `PI4_DB_NAME`, `PI4_DB_USER`, `PI4_DB_PASSWORD`, `PI4_DB_HOST` e `PI4_DB_PORT` no ambiente. Executar primeiro `npm.cmd run migrate` para aplicar o esquema SQL local; depois iniciar a interface:
+
+```powershell
+python manage.py runserver
+```
+
+Abrir `http://127.0.0.1:8000/`. O Django Admin fica em `/admin/`. O `runserver` destina-se apenas a desenvolvimento local; o portal da clínica e operações de escrita ainda não estão implementados.
+
 ## Alinhamento local API/Database (2026-11-23)
 
-A API usa as tabelas de autenticação da migration `002_auth_sessions.sql` e as tabelas de encomendas/trabalhos de `001_order_capture.sql`. No incremento local atual, `GET /api/v1/work-types` lê apenas tipos ativos; não existem tabelas de médicos, pacientes ou materiais. Estado de encomenda e transições de etapa continuam fora do schema. As rotas montadas aceitam ADMIN global e CLINIC da própria clínica; COLLABORATOR não opera encomendas. A API não executa migrations ao arrancar. Os GRANTs acima são uma proposta manual e não foram aplicados.
+O schema inclui a migration `005_order_status.sql` para o estado da encomenda. A API usa as tabelas de autenticação da migration `002_auth_sessions.sql` e as tabelas de encomendas/trabalhos de `001_order_capture.sql`. No incremento local atual, `GET /api/v1/work-types` lê apenas tipos ativos; não existem tabelas de médicos, pacientes ou materiais. Transições de etapa, prazos, histórico de estado e autoria continuam fora do schema. As rotas montadas aceitam ADMIN global e CLINIC da própria clínica; COLLABORATOR não opera encomendas. A API não executa migrations ao arrancar. Os GRANTs acima são uma proposta manual e não foram aplicados.
