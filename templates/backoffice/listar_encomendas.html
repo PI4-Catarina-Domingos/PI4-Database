@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Encomendas · PI4{% endblock %}
+{% block content %}
+<h1>Encomendas</h1>
+<section class="card">
+  <form method="get" class="filters">
+    <input type="search" name="q" value="{{ pesquisa }}" placeholder="Paciente ou médico" aria-label="Pesquisar paciente ou médico">
+    <select name="estado" aria-label="Filtrar por estado">
+      <option value="">Todos os estados</option>
+      {% for valor, rotulo in estados %}<option value="{{ valor }}"{% if estado == valor %} selected{% endif %}>{{ rotulo }}</option>{% endfor %}
+    </select>
+    <button type="submit">Filtrar</button>
+    {% if pesquisa or estado %}<a class="button" href="{% url 'backoffice:lista_encomendas' %}">Limpar</a>{% endif %}
+  </form>
+</section>
+{% if pagina.object_list %}
+<div class="card" style="padding:0; overflow:hidden">
+  <table>
+    <thead><tr><th>Paciente</th><th>Médico</th><th>Clínica</th><th>Estado</th><th>Criada em</th><th></th></tr></thead>
+    <tbody>
+      {% for encomenda in pagina %}
+      <tr>
+        <td>{{ encomenda.patient_name }}</td><td>{{ encomenda.doctor_name }}</td>
+        <td>{% if encomenda.clinic %}{{ encomenda.clinic.name }}{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td>{{ encomenda.get_status_display }}</td><td>{{ encomenda.created_at|date:"d/m/Y H:i" }}</td>
+        <td><a href="{% url 'backoffice:detalhe_encomenda' encomenda.id %}">Detalhes</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<nav class="pagination" aria-label="Paginação">
+  <span>{% if pagina.has_previous %}<a href="?q={{ pesquisa|urlencode }}&estado={{ estado|urlencode }}&page={{ pagina.previous_page_number }}">← Anterior</a>{% endif %}</span>
+  <span class="muted">Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+  <span>{% if pagina.has_next %}<a href="?q={{ pesquisa|urlencode }}&estado={{ estado|urlencode }}&page={{ pagina.next_page_number }}">Seguinte →</a>{% endif %}</span>
+</nav>
+{% else %}<section class="card"><p>Não foram encontradas encomendas com estes filtros.</p></section>{% endif %}
+{% endblock %}

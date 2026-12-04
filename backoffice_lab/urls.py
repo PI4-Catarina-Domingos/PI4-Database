@@ -1,6 +1,10 @@
 from django.urls import path
-from .views import listar_trabalhos_backoffice
+
+from . import views
+
+app_name = "backoffice"
 
 urlpatterns = [
-    path('trabalhos/', listar_trabalhos_backoffice, name='lista_trabalhos'),
+    path("", views.listar_encomendas, name="lista_encomendas"),
+    path("encomendas/<uuid:encomenda_id>/", views.detalhe_encomenda, name="detalhe_encomenda"),
 ]
