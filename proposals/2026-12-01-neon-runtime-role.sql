@@ -1,4 +1,4 @@
--- PROPOSTA NÃO APLICADA. Executar em psql como owner, na Neon development confirmada.
+-- Provisionamento aprovado e aplicado em Neon development; manter este runbook para referência.
 -- O comando \password pede o segredo de forma protegida; não o guardar neste ficheiro.
 -- Não altera ACLs de PUBLIC nem privilégios pertencentes aos restantes utilizadores.
 \set ON_ERROR_STOP on

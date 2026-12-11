@@ -2,24 +2,24 @@
 
 ## Inventário inicial
 
-O catálogo de `pi4_dev`, em PostgreSQL 18.4, foi consultado numa transação de leitura. O ledger continha `001_order_capture.sql`, `002_auth_sessions.sql` e `003_doctors.sql`. O schema `pi4` tinha **4 funções, 7 triggers da aplicação e 48 triggers internos de chaves estrangeiras**. Não continha views, materialized views ou procedures. A última evidência de Neon development consta do Administrative Release de 02/12/2026 e indica 001 e 002 e as mesmas quatro funções de trigger. O estado atual da Neon fica por reconfirmar após aprovação.
+O catálogo local `pi4_dev`, em PostgreSQL 18.4, foi consultado numa transação de leitura. O ledger local contém `001_order_capture.sql`, `002_auth_sessions.sql` e `003_doctors.sql`. O baseline documentado do schema `pi4` tinha **4 funções, 7 triggers da aplicação e 48 triggers internos de chaves estrangeiras**, sem views, materialized views ou procedures. Após o preflight aprovado, a Neon development foi atualizada com `003_doctors.sql`, `004_doctors_status.sql` e `005_admin_audit.sql`; o ledger remoto foi confirmado com as migrations 001–005, sem seed ou cópia de dados.
 
 | Repositório | Checkout inspecionado | `origin/main` verificado | Integração observada |
 |---|---|---|---|
-| PI4-Database | `317c262` | `8f349f8` | A migration remota `005_order_status.sql` declara um trigger e uma função adicionais. A migration 004 de trabalhos opcionais está no Git e remove uma função e dois triggers da 001 quando aplicada. Nenhuma das duas consta do ledger local observado. |
+| PI4-Database | `317c262` | `8f349f8` | `008_order_status.sql` e `007_order_optional_works.sql` permanecem fora do ledger Neon; os aliases preservam os nomes históricos sem reescrever o ledger. |
 | PI4-Django | `8c93eb7` | `49de61d` | Os handlers Python de administração, clínica e produção são views HTTP. Leem ou escrevem tabelas através de modelos unmanaged. A fundação da Sprint 3.5 aplica autorização no Django e serve snapshots administrativos. |
 | PI4-API | `2ea9d4d` | `e6b288b` | O serviço Node usa consultas SQL de encomendas e relatórios de clínicas. As consultas em `queries/clinics_reports.sql` são exemplos parametrizados. O remoto contém código Node de transições que lê `orders.status`. |
 | PI4-Web | `e5df15f` em `feature/public-website` | `24f3536` | Os componentes React consomem os contratos HTTP. Os endpoints de administração continuam a ser as entradas do Backoffice. |
 
 | Função em `pi4` | Triggers e tabelas | Finalidade | Código e estado inicial |
 |---|---|---|---|
-| `ensure_order_has_works()` | `order_requires_works` em `orders`, `preserve_order_works` em `works` | Constraint triggers diferidos verificam que cada encomenda tem trabalho, permitindo inserir os filhos na mesma transação. | [001](../migrations/001_order_capture.sql), confirmada localmente. [004 opcional](../migrations/004_order_optional_works.sql) propõe a remoção destes objetos. |
+| `ensure_order_has_works()` | `order_requires_works` em `orders`, `preserve_order_works` em `works` | Constraint triggers diferidos verificam que cada encomenda tem trabalho, permitindo inserir os filhos na mesma transação. | [001](../migrations/001_order_capture.sql), confirmada localmente. [007 opcional](../migrations/007_order_optional_works.sql) propõe a remoção destes objetos. |
 | `ensure_work_has_stages()` | `work_requires_stages` em `works`, `preserve_work_stages` em `work_stages` | Constraint triggers diferidos exigem snapshots de etapas. | [001](../migrations/001_order_capture.sql), confirmada localmente. |
 | `reject_snapshot_mutation()` | `immutable_work_stages` em `work_stages`, `immutable_work_definition` em `works` | Impede a alteração ou remoção de snapshots e a alteração de campos de definição do trabalho. | [001](../migrations/001_order_capture.sql), confirmada localmente. |
 | `lock_stage_type()` | `stage_type_lock` em `work_type_stages` | Bloqueia a linha do tipo de trabalho para coordenar alterações do catálogo com a captura. | [001](../migrations/001_order_capture.sql), confirmada localmente. |
-| `enforce_order_status_transition()` | `order_status_transition` em `orders` | Valida a sequência de estados do fluxo da equipa de encomendas. | `migrations/005_order_status.sql` em `origin/main@8f349f8`, sem evidência local de aplicação. |
-| `admin_audit_changed_fields_valid(text,text,jsonb)` | `CHECK` em `admin_audit_events` | Valida tipos e nomes dos campos alterados por entidade e operação. | [005 administrativa](../proposals/005_admin_audit.sql), proposta da release. |
-| `reject_admin_audit_mutation()` | `immutable_admin_audit_events` e `immutable_admin_audit_events_truncate` em `admin_audit_events` | Rejeita `UPDATE`, `DELETE` e `TRUNCATE`. Ambos os triggers estão configurados como `ALWAYS`. | [005 administrativa](../proposals/005_admin_audit.sql), proposta da release. |
+| `enforce_order_status_transition()` | `order_status_transition` em `orders` | Valida a sequência de estados do fluxo da equipa de encomendas. | [008](../migrations/008_order_status.sql), fora da sequência aprovada para Neon development. |
+| `admin_audit_changed_fields_valid(text,text,jsonb)` | `CHECK` em `admin_audit_events` | Valida tipos e nomes dos campos alterados por entidade e operação. | [005 administrativa](../migrations/005_admin_audit.sql), aplicada em development. |
+| `reject_admin_audit_mutation()` | `immutable_admin_audit_events` e `immutable_admin_audit_events_truncate` em `admin_audit_events` | Rejeita `UPDATE`, `DELETE` e `TRUNCATE`. Ambos os triggers estão configurados como `ALWAYS`. | [005 administrativa](../migrations/005_admin_audit.sql), aplicada em development. |
 | `reject_production_event_mutation()` | `production_events_append_only` em `production_events` | Protege o histórico de produção contra alteração, remoção e truncagem. | [Proposta de execuções da Sprint 3.5](../proposals/2026-12-02-operational-executions.sql), pendente. |
 
 O [inventário SQL](../queries/inventory_pi4_objects.sql) consulta apenas `pg_catalog`. Lista views, materialized views, funções, procedures e triggers com definição, opções e marcação de triggers internos. Os resultados distinguem instalação efetiva de ficheiros apenas versionados.
@@ -108,4 +108,4 @@ Para demonstrar a configuração já instalada sem escrita, executar `queries/in
 
 ## Aprovação e aplicação
 
-As propostas ABD ficam em `proposals/`, fora do migrador. A instalação desta sprint foi em PostgreSQL isolado. Antes de promover as views, aprovar as projeções e a respetiva matriz de grants. Antes de promover a revogação, aprovar a auditoria e o chamador, rever a matriz do runtime e resolver com a equipa o ordinal 005 que aparece tanto na proposta administrativa como na migration remota de encomendas. O SQL e os checksums da release, incluindo a 003 original e as regras de obrigatoriedade de médicos, continuam sob os gates existentes.
+As propostas ABD ficam em `proposals/`, fora do migrador. A instalação desta sprint foi em PostgreSQL isolado. As migrations 003–005 foram aplicadas na Neon development após preflight; as views, revogação auditada e outros ficheiros de `proposals/` continuam fora do migrador. A antiga migration `005_order_status.sql` foi renumerada para `008_order_status.sql` para preservar o ledger sem colisão. Nenhuma migration foi aplicada em production.

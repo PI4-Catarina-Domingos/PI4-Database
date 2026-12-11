@@ -1,4 +1,4 @@
--- PROPOSTA NÃO APLICADA: tabela append-only para operações administrativas confirmadas.
+-- Proposta aprovada; versão executável migrations/005_admin_audit.sql aplicada em Neon development.
 CREATE FUNCTION pi4.admin_audit_changed_fields_valid(
   target_entity_type text,
   target_operation text,

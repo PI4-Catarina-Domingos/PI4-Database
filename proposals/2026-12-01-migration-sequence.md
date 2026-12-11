@@ -20,22 +20,23 @@ incompatível. Aplicar a pasta atual à Neon também criaria uma ordem diferente
    `006_clinics_profile.sql`.
 3. Renomear, sem alterar conteúdo, o nunca aplicado `004_order_optional_works.sql` para
    `007_order_optional_works.sql`.
-4. Criar `004_doctors_status.sql` a partir do SQL proposto neste diretório.
-5. Criar `005_admin_audit.sql` a partir do SQL proposto neste diretório.
+4. Criar `004_doctors_status.sql` a partir de `proposals/004_doctors_status.sql`.
+5. Criar `005_admin_audit.sql` a partir de `proposals/005_admin_audit.sql`.
 6. Adicionar ao migrador validação de ordinal único e uma opção `--to`/`MIGRATION_TARGET`
    para aplicar primeiro até `004_doctors_status.sql` e, após validação, até
    `005_admin_audit.sql`.
-7. Manter aliases de ledger apenas para as migrations renumeradas:
+7. Manter aliases de ledger para as migrations renumeradas:
    `003_clinics_profile.sql` → `006_clinics_profile.sql` e
-   `004_order_optional_works.sql` → `007_order_optional_works.sql`. O alias só é aceite
-   se o SHA-256 do conteúdo coincidir; o ledger existente não é reescrito.
+   `004_order_optional_works.sql` → `007_order_optional_works.sql` e
+   `005_order_status.sql` → `008_order_status.sql`. O alias só é aceite se o SHA-256 do
+   conteúdo coincidir; o ledger existente não é reescrito.
 8. Recusar qualquer outro nome histórico, checksum divergente, alias duplicado ou ordinal
    repetido. Antes de cada execução Neon, confirmar no servidor `neondb` e
    `neon.branch_id=br-icy-hall-bjuudymk`.
 
 Assim, local e Neon convergem para `001`, `002`, `003_doctors`, `004_doctors_status`,
-`005_admin_audit` sem aplicar implicitamente alterações de clínicas ou encomendas. Os ficheiros 006/007
-permanecem pendentes das respetivas decisões.
+`005_admin_audit` sem aplicar implicitamente alterações de clínicas ou encomendas. Os ficheiros
+006/007/008 permanecem fora da sequência autorizada.
 
 ## Impacto
 
@@ -66,9 +67,12 @@ Referências do contrato: `PI4-Web/planning/architecture/DOMAIN-MODEL.md` (Docto
 atual exige os quatro campos porque tem de respeitar o schema efetivamente instalado;
 isso não transforma a divergência numa decisão arquitetural.
 
-Nenhuma proposta 004/005 altera nullability nem remove colunas. Qualquer convergência
+Nenhuma migration 004/005 altera nullability nem remove colunas. Qualquer convergência
 exigirá decisão explícita e uma migration nova, posterior e append-only; nunca uma edição
 retroativa da 003. A aplicação a Neon continua bloqueada até essa revisão estrutural e à
 aprovação da sequência completa.
 
-Esta proposta não foi aplicada. Renomear ficheiros e executar DDL exige aprovação da equipa.
+Em 2026-12-02, a equipa aprovou a renumeração e a sequência 003–005 para Neon development.
+O preflight confirmou `neondb`, branch `br-icy-hall-bjuudymk`, ledger 001/002 e ausência das
+estruturas doctors/audit antes da aplicação. As migrations 003–005 foram aplicadas e os
+checksums confirmados no ledger remoto. A aplicação em production não está autorizada.

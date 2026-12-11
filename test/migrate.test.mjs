@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   AUTHORIZED_NEON_BRANCH_ID,
+  MIGRATION_ALIASES,
   assertNeonIdentity,
   clientConfigForTarget,
   selectDatabaseTarget,
@@ -66,6 +67,7 @@ test('validação Neon exige PostgreSQL, endpoint Neon, credenciais, base e TLS 
     'mysql://role:pass@ep-project.neon.tech/neondb?sslmode=require',
     'postgresql://role:pass@localhost/neondb?sslmode=require',
     'postgresql://role:pass@database.example/neondb?sslmode=require',
+    'postgresql://role:pass@ep-project-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require',
     'postgresql://role:pass@ep-project.neon.tech/neondb',
     'postgresql://role:pass@ep-project.neon.tech/neondb?sslmode=disable',
     'postgresql://role:pass@ep-project.neon.tech/neondb?sslmode=prefer',
@@ -107,6 +109,14 @@ test('plano recusa ordinais duplicados e targets inexistentes', () => {
   assert.deepEqual(validateMigrationNames(names, '003_doctors.sql'), names.slice(0, 3));
   assert.throws(() => validateMigrationNames(['001_base.sql', '003_a.sql', '003_b.sql']));
   assert.throws(() => validateMigrationNames(names, '005_missing.sql'));
+});
+
+test('aliases preservam ledgers com nomes anteriores após renumeração', () => {
+  assert.deepEqual(MIGRATION_ALIASES, {
+    '003_clinics_profile.sql': '006_clinics_profile.sql',
+    '004_order_optional_works.sql': '007_order_optional_works.sql',
+    '005_order_status.sql': '008_order_status.sql',
+  });
 });
 
 test('identidade Neon aceita exclusivamente a branch development autorizada', () => {

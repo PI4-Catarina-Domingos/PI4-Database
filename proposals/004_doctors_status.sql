@@ -1,4 +1,4 @@
--- PROPOSTA NÃO APLICADA. Executar apenas após aprovação e preflight de duplicados.
+-- Proposta aprovada; versão executável migrations/004_doctors_status.sql aplicada em Neon development.
 DO $$
 BEGIN
   IF EXISTS (

@@ -8,6 +8,7 @@ export const AUTHORIZED_NEON_BRANCH_ID = 'br-icy-hall-bjuudymk';
 export const MIGRATION_ALIASES = Object.freeze({
   '003_clinics_profile.sql': '006_clinics_profile.sql',
   '004_order_optional_works.sql': '007_order_optional_works.sql',
+  '005_order_status.sql': '008_order_status.sql',
 });
 
 export function selectMigrationTarget(argv = [], env = process.env) {
@@ -81,6 +82,7 @@ export function validateNeonTarget(value) {
 
   if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
       !url.hostname.endsWith('.neon.tech') ||
+      url.hostname.split('.')[0].endsWith('-pooler') ||
       (url.port !== '' && url.port !== '5432') ||
       !url.username || !url.password ||
       !databaseName || /[\\/\0]/.test(databaseName) ||

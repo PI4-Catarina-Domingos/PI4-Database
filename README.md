@@ -10,7 +10,9 @@ Estado em 12/11/2026: esquema mínimo para ensaio local de persistência, autori
 
 A encomenda guarda nomes obrigatórios de médico/paciente, clínica opcional e instante técnico. Nomes não são únicos nem geram cadastros. Uma clínica não exige conta. Cada trabalho guarda nome do tipo e etapas copiadas; alterações do catálogo não afetam os snapshots. UUIDs são gerados pela API, sem extensão PostgreSQL necessária.
 
-A migração `migrations/001_order_capture.sql` cria PKs/FKs, posições únicas, verificações de nomes, triggers diferidas que exigem trabalhos e etapas no commit, proteção de snapshots e coordenação de locks com edições de etapas do catálogo. A migration `005_order_status.sql` acrescenta estado à encomenda e limita as transições a `Novo` → `Por aceitar` → `Aceite` → `Em processamento` → `Concluído`; encomendas existentes recebem `Novo`. Não acrescenta prazos, urgência, entrega, anatomia, histórico de alterações ou autoria. Os dados não são apagados automaticamente; a política de retenção continua pendente.
+A migração `migrations/001_order_capture.sql` cria PKs/FKs, posições únicas, verificações de nomes, triggers diferidas que exigem trabalhos e etapas no commit, proteção de snapshots e coordenação de locks com edições de etapas do catálogo. A migration `008_order_status.sql` acrescenta estado à encomenda e limita as transições a `Novo` → `Por aceitar` → `Aceite` → `Em processamento` → `Concluído`; encomendas existentes recebem `Novo`. Não acrescenta prazos, urgência, entrega, anatomia, histórico de alterações ou autoria. Os dados não são apagados automaticamente; a política de retenção continua pendente.
+
+A sequência `003_doctors.sql`, `004_doctors_status.sql` e `005_admin_audit.sql` foi aplicada na Neon development após preflight. As migrations `006_clinics_profile.sql`, `007_order_optional_works.sql` e `008_order_status.sql` ficaram fora dessa aplicação. As propostas ABD continuam em `proposals/` e não são migrations executáveis.
 
 ## Instalação e migração
 
@@ -41,13 +43,25 @@ CREATE DATABASE pi4_dev OWNER pi4_migrator;
 
 Criar `.env` a partir de `.env.example` apenas se ainda não existir. Por omissão, `DB_TARGET=local` usa `DATABASE_URL` com `pi4_migrator`, password local (codificada para URL quando necessário), host literal `127.0.0.1`, porta da instância local e base `pi4_dev`. Não versionar `.env`.
 
-Para selecionar explicitamente Neon, definir `DB_TARGET=neon` e preencher `NEON_DATABASE_URL` com a URL PostgreSQL do painel Neon. O runner exige endpoint `.neon.tech`, credenciais, base de dados e `sslmode=require` ou `sslmode=verify-full`; a ligação usa TLS com verificação do certificado. O runner valida apenas a URL correspondente ao destino selecionado e nunca recorre à URL do outro destino. Ao executar a partir de `PI4-Database`, o `.env` carregado é o desta pasta; o `.env` de PI4-API não é carregado.
+Para selecionar explicitamente Neon, definir `DB_TARGET=neon` e preencher `NEON_DATABASE_URL` com a ligação direta (sem `-pooler`) à base `neondb` na branch development `br-icy-hall-bjuudymk`. Usar apenas uma credencial de migração/owner; nunca a role runtime. O runner exige endpoint `.neon.tech`, credenciais, base de dados, TLS validado e porta direta 5432, e confirma a identidade da branch antes de qualquer DDL. A URL pooler é recusada. O runner valida apenas a URL correspondente ao destino selecionado e nunca recorre à URL do outro destino. Ao executar a partir de `PI4-Database`, o `.env` carregado é o desta pasta; o `.env` de PI4-API não é carregado.
+
+Para a sequência autorizada, aplicar primeiro até `004_doctors_status.sql`, verificar o resultado e só depois avançar até `005_admin_audit.sql`:
+
+```powershell
+$env:DB_TARGET = "neon"
+npm.cmd run migrate -- --to 004_doctors_status.sql
+# Confirmar a estrutura e os dados sem escrita antes da etapa seguinte.
+npm.cmd run migrate -- --to 005_admin_audit.sql
+Remove-Item Env:\DB_TARGET
+```
+
+Não execute estes comandos contra production. As credenciais ficam apenas no `.env` local ignorado pelo Git e não devem ser partilhadas por chat.
 
 ```powershell
 npm.cmd run migrate
 ```
 
-Para `DB_TARGET=local`, o runner recusa hosts remotos, nomes de base fora de `pi4_*` e parâmetros adicionais na URL. Para `DB_TARGET=neon`, aceita apenas endpoints Neon com TLS seguro validado; não há fallback entre destinos. Aplica ficheiros SQL ordenados numa transação com advisory lock; repetição não reaplica ficheiros e checksum diferente interrompe. Falhas fazem rollback. Migrações futuras são novos ficheiros `003_*.sql`, etc.; nunca editar uma já aplicada. Não existe rollback destrutivo/down automático nem seed automático.
+Para `DB_TARGET=local`, o runner recusa hosts remotos, nomes de base fora de `pi4_*` e parâmetros adicionais na URL. Para `DB_TARGET=neon`, aceita apenas endpoints Neon diretos com TLS seguro validado; não há fallback entre destinos. Aplica ficheiros SQL ordenados numa transação com advisory lock; repetição não reaplica ficheiros e checksum diferente interrompe. Falhas fazem rollback. Migrações futuras começam em `009_*.sql`; nunca editar uma já aplicada. Não existe rollback destrutivo/down automático nem seed automático.
 
 Após migrar, ligar ao `pi4_dev` como proprietário e conceder apenas os acessos necessários à role de runtime:
 
@@ -100,4 +114,4 @@ Abrir `http://127.0.0.1:8000/`. O Django Admin fica em `/admin/`. O `runserver` 
 
 ## Alinhamento local API/Database (2026-11-23)
 
-O schema inclui a migration `005_order_status.sql` para o estado da encomenda. A API usa as tabelas de autenticação da migration `002_auth_sessions.sql` e as tabelas de encomendas/trabalhos de `001_order_capture.sql`. No incremento local atual, `GET /api/v1/work-types` lê apenas tipos ativos; não existem tabelas de médicos, pacientes ou materiais. Transições de etapa, prazos, histórico de estado e autoria continuam fora do schema. As rotas montadas aceitam ADMIN global e CLINIC da própria clínica; COLLABORATOR não opera encomendas. A API não executa migrations ao arrancar. Os GRANTs acima são uma proposta manual e não foram aplicados.
+O schema inclui a migration `008_order_status.sql` para o estado da encomenda. A API usa as tabelas de autenticação da migration `002_auth_sessions.sql` e as tabelas de encomendas/trabalhos de `001_order_capture.sql`. No incremento local atual, `GET /api/v1/work-types` lê apenas tipos ativos; transições de etapa, prazos, histórico de estado e autoria continuam fora do schema. As rotas montadas aceitam ADMIN global e CLINIC da própria clínica; COLLABORATOR não opera encomendas. A API não executa migrations ao arrancar.

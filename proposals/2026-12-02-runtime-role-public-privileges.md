@@ -1,12 +1,12 @@
 # Privilégios residuais de `pi4_runtime_development`
 
-Estado: proposta local, não aplicada. O SQL foi validado em PostgreSQL isolado.
+Estado: aplicada em Neon development após validação do preflight e da allowlist efetiva. O SQL foi também validado em PostgreSQL isolado.
 Uma consulta de leitura em Neon development confirmou `CONNECT`, `TEMPORARY` e
 `USAGE` por `PUBLIC`, sem `CREATE` na base ou nos schemas `pi4` e `public`.
 
 Em 02/12/2026 foi aceite, para development, a presença residual de `TEMPORARY` e
-`USAGE` por `PUBLIC`, dentro dos controlos abaixo. A aprovação do SQL final, da
-sequência e da decisão de domínio continua a ser necessária antes de executar DDL.
+`USAGE` por `PUBLIC`, dentro dos controlos abaixo. As verificações do SQL confirmaram
+estes limites antes de ativar o role.
 
 ## Limite técnico
 
