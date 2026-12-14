@@ -1,6 +1,8 @@
-# PI4-Database — migrações do primeiro incremento
+# PI4-Database — DB-05
 
-Estado em 12/11/2026: esquema mínimo para ensaio local de persistência, autorizado nesta sessão. Não é o modelo definitivo de produção. Sem execução no DIESTGV.
+A Neon development tem as migrations 001–010 e as permissões de `scripts/db05-runtime.sql`. A 006 acrescenta o perfil e a morada da clínica, a 007 permite encomendas sem trabalhos e a 008 define o estado. A 009 captura as etapas no servidor, protege o histórico e valida a entrada de encomendas. A 010 fornece as quatro views de consulta e a procedure de revogação auditada. O workflow operacional permanece fora da Neon.
+
+O ledger usa SHA-256 dos bytes dos ficheiros. Respeitar os finais de linha definidos em `.gitattributes`, incluindo nas migrações antigas. Não reformate SQL já aplicado.
 
 ## Modelo implementado
 
@@ -12,8 +14,6 @@ A encomenda guarda nomes obrigatórios de médico/paciente, clínica opcional e 
 
 A migração `migrations/001_order_capture.sql` cria PKs/FKs, posições únicas, verificações de nomes, triggers diferidas que exigem trabalhos e etapas no commit, proteção de snapshots e coordenação de locks com edições de etapas do catálogo. A migration `008_order_status.sql` acrescenta estado à encomenda e limita as transições a `Novo` → `Por aceitar` → `Aceite` → `Em processamento` → `Concluído`; encomendas existentes recebem `Novo`. Não acrescenta prazos, urgência, entrega, anatomia, histórico de alterações ou autoria. Os dados não são apagados automaticamente; a política de retenção continua pendente.
 
-A sequência `003_doctors.sql`, `004_doctors_status.sql` e `005_admin_audit.sql` foi aplicada na Neon development após preflight. As migrations `006_clinics_profile.sql`, `007_order_optional_works.sql` e `008_order_status.sql` ficaram fora dessa aplicação. As propostas ABD continuam em `proposals/` e não são migrations executáveis.
-
 ## Instalação e migração
 
 Node 22.18+ ou 24, npm e PostgreSQL. Validado com PostgreSQL 18.4. Dependências fixadas no lockfile:
@@ -23,7 +23,7 @@ Set-Location D:\GitHub\PI4-Database
 npm.cmd ci --ignore-scripts
 ```
 
-Para o ensaio automático sem configurar credenciais existentes, seguir o runner `node scripts/test-local-postgres.mjs` de PI4-API. Este cria e desliga um cluster isolado, sem tocar no serviço já instalado. É o caminho usado na validação desta sessão.
+Para testar com PostgreSQL isolado executar `python scripts/test-core-postgres.py` no ambiente virtual de PI4-Django. O runner verifica instalação limpa, atualização desde 005, repetição, permissões e integração HTTP. A opção `--web` acrescenta o cliente React.
 
 Para manter uma base local de desenvolvimento, um administrador PostgreSQL pode criar roles e base novos. Os comandos abaixo são instruções manuais, **não foram executados na instância existente**. Verificar primeiro se os nomes já existem; não substituir roles/bases existentes. Não usar o host DIESTGV.
 
@@ -45,38 +45,19 @@ Criar `.env` a partir de `.env.example` apenas se ainda não existir. Por omiss�
 
 Para selecionar explicitamente Neon, definir `DB_TARGET=neon` e preencher `NEON_DATABASE_URL` com a ligação direta (sem `-pooler`) à base `neondb` na branch development `br-icy-hall-bjuudymk`. Usar apenas uma credencial de migração/owner; nunca a role runtime. O runner exige endpoint `.neon.tech`, credenciais, base de dados, TLS validado e porta direta 5432, e confirma a identidade da branch antes de qualquer DDL. A URL pooler é recusada. O runner valida apenas a URL correspondente ao destino selecionado e nunca recorre à URL do outro destino. Ao executar a partir de `PI4-Database`, o `.env` carregado é o desta pasta; o `.env` de PI4-API não é carregado.
 
-Para a sequência autorizada, aplicar primeiro até `004_doctors_status.sql`, verificar o resultado e só depois avançar até `005_admin_audit.sql`:
-
-```powershell
-$env:DB_TARGET = "neon"
-npm.cmd run migrate -- --to 004_doctors_status.sql
-# Confirmar a estrutura e os dados sem escrita antes da etapa seguinte.
-npm.cmd run migrate -- --to 005_admin_audit.sql
-Remove-Item Env:\DB_TARGET
-```
-
-Não execute estes comandos contra production. As credenciais ficam apenas no `.env` local ignorado pelo Git e não devem ser partilhadas por chat.
+Confirmar o destino local antes de correr o migrador. Não apontar a production.
 
 ```powershell
 npm.cmd run migrate
 ```
 
-Para `DB_TARGET=local`, o runner recusa hosts remotos, nomes de base fora de `pi4_*` e parâmetros adicionais na URL. Para `DB_TARGET=neon`, aceita apenas endpoints Neon diretos com TLS seguro validado; não há fallback entre destinos. Aplica ficheiros SQL ordenados numa transação com advisory lock; repetição não reaplica ficheiros e checksum diferente interrompe. Falhas fazem rollback. Migrações futuras começam em `009_*.sql`; nunca editar uma já aplicada. Não existe rollback destrutivo/down automático nem seed automático.
+Para `DB_TARGET=local`, o runner recusa hosts remotos, nomes de base fora de `pi4_*` e parâmetros adicionais na URL. Para `DB_TARGET=neon`, aceita apenas endpoints Neon diretos com TLS seguro validado; não há fallback entre destinos. Aplica ficheiros SQL ordenados numa transação com advisory lock; repetição não reaplica ficheiros e checksum diferente interrompe. Falhas fazem rollback. Migrações futuras começam em `011_*.sql`; nunca editar uma já aplicada. Não existe rollback destrutivo/down automático nem seed automático.
 
-Após migrar, ligar ao `pi4_dev` como proprietário e conceder apenas os acessos necessários à role de runtime:
+A política DB-05 para a role de aplicação está em `scripts/db05-runtime.sql`. O script valida a branch ou os clusters de teste previstos e pressupõe os grants anteriores. A captura automática das etapas dispensa INSERT direto em work_stages. O runtime de development não pode atualizar o estado das encomendas nem modificar o histórico administrativo.
 
-```sql
-GRANT CONNECT ON DATABASE pi4_dev TO pi4_runtime;
-GRANT USAGE ON SCHEMA pi4 TO pi4_runtime;
-GRANT SELECT ON pi4.users, pi4.user_roles, pi4.clinic_memberships, pi4.collaborator_permissions TO pi4_runtime;
-GRANT SELECT, INSERT, UPDATE ON pi4.auth_sessions TO pi4_runtime;
-GRANT SELECT ON pi4.clinics, pi4.work_types, pi4.work_type_stages TO pi4_runtime;
-GRANT SELECT, INSERT ON pi4.orders, pi4.works, pi4.work_stages TO pi4_runtime;
-```
+### Histórico do primeiro incremento
 
-As migrations 001 e 002 são consumidas pela API local: 001 guarda encomendas/trabalhos e snapshots; 002 guarda identidades, perfis e sessões. A API verifica autorização e âmbito de clínica nas rotas; os grants não implementam autorização por utilizador/clínica. Estas permissões são instruções manuais e não foram aplicadas nesta auditoria. Separação de roles, TLS, backups e permissões no DIESTGV exigem validação D11 e autorização própria.
-
-## Testes executados
+#### Testes executados
 
 `npm.cmd test` executa os testes unitários de seleção/validação de destinos e TLS sem ligar a uma base de dados.
 
@@ -84,7 +65,7 @@ A suite em `../PI4-API/test/persistence.test.ts` aplica exatamente esta migraç�
 
 Resultado: nove cenários de integração passaram em 12/11/2026. O cluster de teste foi desligado; logs/dados sintéticos permanecem numa pasta ignorada de PI4-API. Não houve teste de backup/restauro ou execução remota.
 
-## Limites e evolução
+#### Limites e evolução
 
 Não concluir DB-01/02/03 integralmente com este incremento. O modelo definitivo precisa das decisões identificadas em `../PI4-Web/planning/architecture/OPEN-DECISIONS.md`, sobretudo identidade, estados/prazos, visibilidade, anatomia, entrega/cancelamento e idempotência. O catálogo atual usa cópias históricas e locks; versões publicadas, histórico de ator e idempotência ainda não existem. A01–A09 são a referência de requisitos confirmados, com o recorte explícito desta sessão.
 

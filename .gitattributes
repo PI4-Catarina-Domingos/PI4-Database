@@ -1,2 +1,6 @@
-migrations/009_*.sql text eol=lf
-migrations/010_*.sql text eol=lf
+# Ledger checksums use the exact bytes originally applied in development.
+migrations/*.sql text eol=lf
+migrations/003_*.sql text eol=crlf
+migrations/006_*.sql text eol=crlf
+migrations/007_*.sql text eol=crlf
+migrations/008_*.sql text eol=crlf
