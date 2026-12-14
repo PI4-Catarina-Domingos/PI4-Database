@@ -15,7 +15,7 @@ SELECT
   c.phone,
   c.active,
   COUNT(DISTINCT o.id) AS total_orders,
-  COUNT(w.id) AS total_works,
+  COUNT(DISTINCT w.id) AS total_works,
   COUNT(DISTINCT o.doctor_name) AS distinct_doctors,
   COUNT(DISTINCT o.patient_name) AS distinct_patients,
   COUNT(DISTINCT cm.user_id) AS associated_users,
@@ -39,7 +39,7 @@ SELECT
   c.id AS clinic_id,
   c.name AS clinic_name,
   w.type_name_snapshot AS work_type,
-  COUNT(w.id) AS total_works
+  COUNT(DISTINCT w.id) AS total_works
 FROM pi4.clinics c
 JOIN pi4.orders o
   ON o.clinic_id = c.id
@@ -57,7 +57,7 @@ SELECT
   c.name AS clinic_name,
   date_trunc('month', o.created_at) AS month,
   COUNT(DISTINCT o.id) AS total_orders,
-  COUNT(w.id) AS total_works
+  COUNT(DISTINCT w.id) AS total_works
 FROM pi4.clinics c
 JOIN pi4.orders o
   ON o.clinic_id = c.id

@@ -1,0 +1,2 @@
+migrations/009_*.sql text eol=lf
+migrations/010_*.sql text eol=lf
