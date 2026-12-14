@@ -83,6 +83,8 @@ export function validateNeonTarget(value) {
   if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
       !url.hostname.endsWith('.neon.tech') ||
       url.hostname.split('.')[0].endsWith('-pooler') ||
+      url.searchParams.getAll('channel_binding').length > 1 ||
+      (url.searchParams.has('channel_binding') && url.searchParams.get('channel_binding') !== 'require') ||
       (url.port !== '' && url.port !== '5432') ||
       !url.username || !url.password ||
       !databaseName || /[\\/\0]/.test(databaseName) ||
@@ -115,12 +117,15 @@ export function clientConfigForTarget(target, connectionString) {
     const url = new URL(validateNeonTarget(connectionString));
     // A URL não pode substituir o TLS verificado passado explicitamente ao pg.Client.
     url.searchParams.delete('sslmode');
-    return { connectionString: url.toString(), ssl: { rejectUnauthorized: true } };
+    return { connectionString: url.toString(), enableChannelBinding: true, ssl: { rejectUnauthorized: true } };
   }
   throw new Error('DB_TARGET inválido: usar local ou neon.');
 }
 
 export async function migrate(connectionString, directory = fileURLToPath(new URL('../migrations/', import.meta.url)), target = 'local', migrationTarget) {
+  if (target === 'neon' && !migrationTarget) {
+    throw new Error('Neon exige o target explícito da última migration autorizada.');
+  }
   const client = new pg.Client({ ...clientConfigForTarget(target, connectionString),
     connectionTimeoutMillis: 3000, statement_timeout: 10000 });
   await client.connect();

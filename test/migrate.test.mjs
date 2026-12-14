@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   AUTHORIZED_NEON_BRANCH_ID,
   MIGRATION_ALIASES,
+  migrate,
   assertNeonIdentity,
   clientConfigForTarget,
   selectDatabaseTarget,
@@ -86,6 +87,8 @@ test('validação Neon exige PostgreSQL, endpoint Neon, credenciais, base e TLS 
 test('cliente Neon força validação TLS e remove sslmode que poderia substituir a configuração', () => {
   const clientConfig = clientConfigForTarget('neon', neonUrl);
   const clientUrl = new URL(clientConfig.connectionString);
+  assert.equal(clientConfig.enableChannelBinding, true);
+  assert.throws(() => validateNeonTarget(neonUrl.replace('channel_binding=require', 'channel_binding=disable')));
   assert.deepEqual(clientConfig.ssl, { rejectUnauthorized: true });
   assert.equal(clientUrl.searchParams.has('sslmode'), false);
   assert.equal(clientUrl.searchParams.get('channel_binding'), 'require');
@@ -123,4 +126,8 @@ test('identidade Neon aceita exclusivamente a branch development autorizada', ()
   assert.doesNotThrow(() => assertNeonIdentity('neondb', AUTHORIZED_NEON_BRANCH_ID));
   assert.throws(() => assertNeonIdentity('neondb', 'br-production'));
   assert.throws(() => assertNeonIdentity('other', AUTHORIZED_NEON_BRANCH_ID));
+});
+
+test('Neon exige um limite explícito antes de ligar', async () => {
+  await assert.rejects(migrate(neonUrl, undefined, 'neon'), /target explícito/);
 });
