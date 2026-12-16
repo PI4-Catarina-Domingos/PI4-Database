@@ -4,6 +4,8 @@ import {
   AUTHORIZED_NEON_BRANCH_ID,
   MIGRATION_ALIASES,
   migrate,
+  checkOperationalBatch,
+  OP01_TARGET,
   assertNeonIdentity,
   clientConfigForTarget,
   selectDatabaseTarget,
@@ -132,8 +134,17 @@ test('Neon exige um limite explícito antes de ligar', async () => {
   await assert.rejects(migrate(neonUrl, undefined, 'neon'), /target explícito/);
 });
 
-test('recusa OP-01 na Neon antes da ligação', async () => {
-  for (const name of ['011_patients.sql', '012_operational_workflow.sql', '013_operational_collaboration.sql']) {
-    await assert.rejects(migrate(neonUrl, undefined, 'neon', name), /aguarda autorização/);
+test('Neon recusa lotes OP-01 incompletos e migrations futuras antes da ligação', async () => {
+  for (const name of ['011_patients.sql', '012_operational_workflow.sql', '014_future.sql']) {
+    await assert.rejects(migrate(neonUrl, undefined, 'neon', name), /não autorizado/);
+  }
+});
+
+test('OP-01 na Neon aceita apenas atualização completa desde 010 ou repetição', () => {
+  const batch = ['011_patients.sql', '012_operational_workflow.sql', OP01_TARGET];
+  checkOperationalBatch(batch);
+  checkOperationalBatch([]);
+  for (const pending of [['010_abd_api.sql', ...batch], batch.slice(1), [OP01_TARGET], [...batch].reverse()]) {
+    assert.throws(() => checkOperationalBatch(pending), /lote completo/);
   }
 });

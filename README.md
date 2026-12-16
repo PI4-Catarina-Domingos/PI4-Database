@@ -1,20 +1,34 @@
 # PI4-Database — DB-05 e OP-01
 
-A Neon development tem as migrations 001–010 e as permissões de `scripts/db05-runtime.sql`. A 006 acrescenta o perfil e a morada da clínica, a 007 permite encomendas sem trabalhos e a 008 define o estado. A 009 captura as etapas no servidor, protege o histórico e valida a entrada de encomendas. A 010 fornece as quatro views de consulta e a procedure de revogação auditada. O workflow operacional permanece fora da Neon.
+A base DB-05 inclui as migrations 001–010 e as permissões de `scripts/db05-runtime.sql`. A 006 acrescenta o perfil e a morada da clínica, a 007 permite encomendas sem trabalhos e a 008 define o estado. A 009 captura as etapas no servidor, protege o histórico e valida a entrada de encomendas. A 010 fornece as quatro views de consulta e a procedure de revogação auditada.
 
 O ledger usa SHA-256 dos bytes dos ficheiros. Respeitar os finais de linha definidos em `.gitattributes`, incluindo nas migrações antigas. Não reformate SQL já aplicado.
 
-## OP-01 em PostgreSQL isolado
+## OP-01 em PostgreSQL isolado e na Neon development
 
 - `011_patients.sql` cria fichas com UUID, clínica, nome, estado e revisão. O vínculo à encomenda é opcional. O trigger preserva o nome no momento da captura. Não há associação automática de homónimos ou alteração de encomendas antigas.
 - `012_operational_workflow.sql` promove a proposta de execuções e elegibilidade. A procedure `pi4.submit_order` aceita uma encomenda com trabalhos e abre uma execução por etapa. A primeira fica disponível. Alterações válidas de execução atualizam o estado agregado da encomenda.
 - `013_operational_collaboration.sql` promove as notas, os metadados de documentos privados e as notificações. Os ficheiros ficam fora da área pública e da base de dados.
 
-O migrador bloqueia 011 em diante na Neon. `scripts/op01-runtime.sql` aceita apenas os dois destinos de teste locais. A role de execução não pode escrever diretamente o estado da encomenda, inserir execuções, alterar eventos ou criar notificações. Aplicar os ficheiros SQL não inscreve colaboradores nem ativa encomendas.
+Na Neon development, o alvo explícito `--to 013_operational_collaboration.sql` aceita apenas a sequência completa desde 010 ou uma repetição sem alterações. O migrador inclui `scripts/op01-runtime.sql` na mesma transação ao aplicar 011–013. Alvos parciais 011 e 012 e versões posteriores a 013 estão bloqueados. O SQL valida os privilégios por nome de role. Após o commit, verificar também os acessos com uma nova ligação de runtime. A conta de gestão não precisa de assumir a identidade de runtime. A role de execução não pode escrever diretamente o estado da encomenda, inserir execuções, alterar eventos ou criar notificações. Aplicar os ficheiros SQL não inscreve colaboradores nem ativa encomendas.
 
 Para validar, executar `python scripts/test-core-postgres.py --web` em PI4-Django. A opção `--db05` fixa o limite em 010 para ensaiar o cliente anterior à ativação. O ensaio normal também verifica a atualização desde 005 e 010, a falha em 013 com rollback de toda a sequência nova, a rejeição de checksum incorreto e a repetição sem alteração.
 
-Uma futura intervenção na development exige autorização explícita. Reconfirmar branch e hashes, preparar um ponto de recuperação, prever locks na criação de índices e validação de constraints e testar os grants separadamente. Manter a opção operacional desligada durante a intervenção. Em caso de falha antes do commit, reverter a transação. Após o commit, suspender as escritas novas e corrigir por nova migration ou restaurar numa branch de recuperação para validação. Preservar os snapshots e os documentos.
+As intervenções na development exigem autorização explícita. Reconfirmar branch e hashes, preparar um ponto de recuperação, prever locks na criação de índices e validação de constraints e testar os grants separadamente. Manter a opção operacional desligada durante a intervenção. Em caso de falha antes do commit, reverter a transação. Após o commit, suspender as escritas novas e corrigir por nova migration ou restaurar numa branch de recuperação para validação. Preservar os snapshots e os documentos.
+
+### Ativação na development
+
+A ativação é separada da migração. Confirmar os 13 checksums, a integridade dos dados e do catálogo e as permissões com a conta de execução. Só depois de validar a instalação, executar numa única sessão de gestão da development e numa transação com interrupção em caso de erro. Em psql, a partir da raiz deste repositório, usar a sequência seguinte.
+
+```sql
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL pi4.workflow_request = 'on';
+\i scripts/op01-workflow.sql
+COMMIT;
+```
+
+Para desativar, repetir com `'off'`. O script confirma a branch e concede ou retira apenas `EXECUTE` na procedure `pi4.submit_order(uuid,uuid,text)` à role `pi4_runtime_development` em `neondb`. A aplicação consulta esta permissão, reservada para a ativação. A desativação preserva os dados e o histórico. Verificar de seguida as capacidades na API.
 
 ## Modelo implementado
 

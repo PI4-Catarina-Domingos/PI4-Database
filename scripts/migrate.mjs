@@ -5,6 +5,16 @@ import path from 'node:path';
 import pg from 'pg';
 
 export const AUTHORIZED_NEON_BRANCH_ID = 'br-icy-hall-bjuudymk';
+export const OP01_TARGET = '013_operational_collaboration.sql';
+const OP01_BATCH = ['011_patients.sql', '012_operational_workflow.sql', OP01_TARGET];
+
+export function checkOperationalBatch(pending) {
+  if (pending.length && (pending.length !== OP01_BATCH.length ||
+      pending.some((name, i) => name !== OP01_BATCH[i]))) {
+    throw new Error('OP-01 exige a base 010 validada e o lote completo 011–013.');
+  }
+}
+
 export const MIGRATION_ALIASES = Object.freeze({
   '003_clinics_profile.sql': '006_clinics_profile.sql',
   '004_order_optional_works.sql': '007_order_optional_works.sql',
@@ -126,8 +136,9 @@ export async function migrate(connectionString, directory = fileURLToPath(new UR
   if (target === 'neon' && !migrationTarget) {
     throw new Error('Neon exige o target explícito da última migration autorizada.');
   }
-  if (target === 'neon' && !/^0(?:0[1-9]|10)_[a-z0-9_]+\.sql$/.test(migrationTarget)) {
-    throw new Error('OP-01 aguarda autorização para Neon development.');
+  const operational = target === 'neon' && migrationTarget === OP01_TARGET;
+  if (target === 'neon' && !operational && !/^0(?:0[1-9]|10)_[a-z0-9_]+\.sql$/.test(migrationTarget)) {
+    throw new Error('Target não autorizado para Neon development.');
   }
   const client = new pg.Client({ ...clientConfigForTarget(target, connectionString),
     connectionTimeoutMillis: 3000, statement_timeout: 10000 });
@@ -172,6 +183,9 @@ export async function migrate(connectionString, directory = fileURLToPath(new UR
         throw new Error('Histórico de migrações incompatível.');
       }
     }
+    if (operational) {
+      checkOperationalBatch(selectedNames.filter(name => !appliedCanonical.has(name)));
+    }
     const applied = [];
     for (const name of selectedNames) {
       if (appliedCanonical.has(name)) continue;
@@ -179,6 +193,9 @@ export async function migrate(connectionString, directory = fileURLToPath(new UR
       await client.query(artifact.sql);
       await client.query('INSERT INTO pi4.schema_migrations(name, sha256) VALUES ($1, $2)', [name, artifact.hash]);
       applied.push(name);
+    }
+    if (operational && applied.length) {
+      await client.query(await readFile(new URL('./op01-runtime.sql', import.meta.url), 'utf8'));
     }
     await client.query('COMMIT');
     return applied;
