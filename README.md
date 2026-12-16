@@ -1,8 +1,20 @@
-# PI4-Database — DB-05
+# PI4-Database — DB-05 e OP-01
 
 A Neon development tem as migrations 001–010 e as permissões de `scripts/db05-runtime.sql`. A 006 acrescenta o perfil e a morada da clínica, a 007 permite encomendas sem trabalhos e a 008 define o estado. A 009 captura as etapas no servidor, protege o histórico e valida a entrada de encomendas. A 010 fornece as quatro views de consulta e a procedure de revogação auditada. O workflow operacional permanece fora da Neon.
 
 O ledger usa SHA-256 dos bytes dos ficheiros. Respeitar os finais de linha definidos em `.gitattributes`, incluindo nas migrações antigas. Não reformate SQL já aplicado.
+
+## OP-01 em PostgreSQL isolado
+
+- `011_patients.sql` cria fichas com UUID, clínica, nome, estado e revisão. O vínculo à encomenda é opcional. O trigger preserva o nome no momento da captura. Não há associação automática de homónimos ou alteração de encomendas antigas.
+- `012_operational_workflow.sql` promove a proposta de execuções e elegibilidade. A procedure `pi4.submit_order` aceita uma encomenda com trabalhos e abre uma execução por etapa. A primeira fica disponível. Alterações válidas de execução atualizam o estado agregado da encomenda.
+- `013_operational_collaboration.sql` promove as notas, os metadados de documentos privados e as notificações. Os ficheiros ficam fora da área pública e da base de dados.
+
+O migrador bloqueia 011 em diante na Neon. `scripts/op01-runtime.sql` aceita apenas os dois destinos de teste locais. A role de execução não pode escrever diretamente o estado da encomenda, inserir execuções, alterar eventos ou criar notificações. Aplicar os ficheiros SQL não inscreve colaboradores nem ativa encomendas.
+
+Para validar, executar `python scripts/test-core-postgres.py --web` em PI4-Django. A opção `--db05` fixa o limite em 010 para ensaiar o cliente anterior à ativação. O ensaio normal também verifica a atualização desde 005 e 010, a falha em 013 com rollback de toda a sequência nova, a rejeição de checksum incorreto e a repetição sem alteração.
+
+Uma futura intervenção na development exige autorização explícita. Reconfirmar branch e hashes, preparar um ponto de recuperação, prever locks na criação de índices e validação de constraints e testar os grants separadamente. Manter a opção operacional desligada durante a intervenção. Em caso de falha antes do commit, reverter a transação. Após o commit, suspender as escritas novas e corrigir por nova migration ou restaurar numa branch de recuperação para validação. Preservar os snapshots e os documentos.
 
 ## Modelo implementado
 
@@ -23,7 +35,7 @@ Set-Location D:\GitHub\PI4-Database
 npm.cmd ci --ignore-scripts
 ```
 
-Para testar com PostgreSQL isolado executar `python scripts/test-core-postgres.py` no ambiente virtual de PI4-Django. O runner verifica instalação limpa, atualização desde 005, repetição, permissões e integração HTTP. A opção `--web` acrescenta o cliente React.
+Para testar com PostgreSQL isolado executar `python scripts/test-core-postgres.py` a partir de PI4-Django, no respetivo ambiente virtual. O runner verifica instalação limpa, atualização desde 005, repetição, permissões e integração HTTP. A opção `--web` acrescenta o cliente React.
 
 Para manter uma base local de desenvolvimento, um administrador PostgreSQL pode criar roles e base novos. Os comandos abaixo são instruções manuais, **não foram executados na instância existente**. Verificar primeiro se os nomes já existem; não substituir roles/bases existentes. Não usar o host DIESTGV.
 
@@ -51,7 +63,7 @@ Confirmar o destino local antes de correr o migrador. Não apontar a production.
 npm.cmd run migrate
 ```
 
-Para `DB_TARGET=local`, o runner recusa hosts remotos, nomes de base fora de `pi4_*` e parâmetros adicionais na URL. Para `DB_TARGET=neon`, aceita apenas endpoints Neon diretos com TLS seguro validado; não há fallback entre destinos. Aplica ficheiros SQL ordenados numa transação com advisory lock; repetição não reaplica ficheiros e checksum diferente interrompe. Falhas fazem rollback. Migrações futuras começam em `011_*.sql`; nunca editar uma já aplicada. Não existe rollback destrutivo/down automático nem seed automático.
+Para `DB_TARGET=local`, o runner recusa hosts remotos, nomes de base fora de `pi4_*` e parâmetros adicionais na URL. Para `DB_TARGET=neon`, aceita apenas endpoints Neon diretos com TLS seguro validado; não há fallback entre destinos. Aplica ficheiros SQL ordenados numa transação com advisory lock; repetição não reaplica ficheiros e checksum diferente interrompe. Falhas fazem rollback. Migrações futuras começam em `014_*.sql`. Nunca editar uma já aplicada. Não existe rollback destrutivo/down automático nem seed automático.
 
 A política DB-05 para a role de aplicação está em `scripts/db05-runtime.sql`. O script valida a branch ou os clusters de teste previstos e pressupõe os grants anteriores. A captura automática das etapas dispensa INSERT direto em work_stages. O runtime de development não pode atualizar o estado das encomendas nem modificar o histórico administrativo.
 

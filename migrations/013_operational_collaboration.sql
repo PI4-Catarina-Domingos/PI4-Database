@@ -1,6 +1,3 @@
--- ISOLATED TEST ONLY. Never apply this file to shared databases or Neon.
--- Notes, private document metadata, and internal notifications are experimental.
-
 CREATE INDEX works_id_text_prefix_idx
   ON pi4.works ((id::text) text_pattern_ops);
 CREATE INDEX works_type_snapshot_prefix_idx
@@ -12,7 +9,7 @@ CREATE INDEX production_events_work_recent_idx
 
 CREATE TABLE pi4.production_notes (
   id uuid PRIMARY KEY,
-  work_id uuid NOT NULL REFERENCES pi4.works(id) ON DELETE RESTRICT,
+  work_id uuid NOT NULL REFERENCES pi4.production_workflows(work_id) ON DELETE RESTRICT,
   work_stage_id uuid,
   author_user_id uuid NOT NULL REFERENCES pi4.users(id) ON DELETE RESTRICT,
   content text NOT NULL CHECK (length(btrim(content)) BETWEEN 1 AND 4000),
@@ -25,7 +22,7 @@ CREATE INDEX production_notes_work_created_idx
 
 CREATE TABLE pi4.production_documents (
   id uuid PRIMARY KEY,
-  work_id uuid NOT NULL REFERENCES pi4.works(id) ON DELETE RESTRICT,
+  work_id uuid NOT NULL REFERENCES pi4.production_workflows(work_id) ON DELETE RESTRICT,
   work_stage_id uuid,
   uploaded_by_user_id uuid NOT NULL REFERENCES pi4.users(id) ON DELETE RESTRICT,
   original_name text NOT NULL CHECK (
@@ -55,7 +52,7 @@ CREATE TABLE pi4.production_notifications (
       'NOTE_ADDED', 'DOCUMENT_ADDED'
     )
   ),
-  work_id uuid NOT NULL REFERENCES pi4.works(id) ON DELETE RESTRICT,
+  work_id uuid NOT NULL REFERENCES pi4.production_workflows(work_id) ON DELETE RESTRICT,
   work_stage_id uuid,
   source_key text NOT NULL CHECK (length(source_key) BETWEEN 1 AND 255),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -73,7 +70,7 @@ CREATE INDEX production_notifications_unread_idx
   WHERE read_at IS NULL;
 
 CREATE FUNCTION pi4.notify_production_event_assignee() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE notification_type text;
 BEGIN
   IF NEW.assignee_user_id IS NULL THEN
@@ -110,7 +107,7 @@ AFTER INSERT ON pi4.production_events
 FOR EACH ROW EXECUTE FUNCTION pi4.notify_production_event_assignee();
 
 CREATE FUNCTION pi4.notify_production_note_assignee() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE recipient uuid;
 BEGIN
   SELECT e.assigned_user_id INTO recipient
@@ -141,7 +138,7 @@ AFTER INSERT ON pi4.production_notes
 FOR EACH ROW EXECUTE FUNCTION pi4.notify_production_note_assignee();
 
 CREATE FUNCTION pi4.notify_production_document_assignee() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE recipient uuid;
 BEGIN
   SELECT e.assigned_user_id INTO recipient
@@ -179,3 +176,6 @@ CREATE TRIGGER production_documents_append_only
 BEFORE UPDATE OR DELETE OR TRUNCATE ON pi4.production_documents
 FOR EACH STATEMENT EXECUTE FUNCTION pi4.reject_production_event_mutation();
 ALTER TABLE pi4.production_documents ENABLE ALWAYS TRIGGER production_documents_append_only;
+
+REVOKE ALL ON FUNCTION pi4.notify_production_event_assignee(), pi4.notify_production_note_assignee(),
+  pi4.notify_production_document_assignee() FROM PUBLIC;
