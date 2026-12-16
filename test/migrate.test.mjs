@@ -131,3 +131,9 @@ test('identidade Neon aceita exclusivamente a branch development autorizada', ()
 test('Neon exige um limite explícito antes de ligar', async () => {
   await assert.rejects(migrate(neonUrl, undefined, 'neon'), /target explícito/);
 });
+
+test('recusa OP-01 na Neon antes da ligação', async () => {
+  for (const name of ['011_patients.sql', '012_operational_workflow.sql', '013_operational_collaboration.sql']) {
+    await assert.rejects(migrate(neonUrl, undefined, 'neon', name), /aguarda autorização/);
+  }
+});

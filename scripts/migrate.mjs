@@ -126,6 +126,9 @@ export async function migrate(connectionString, directory = fileURLToPath(new UR
   if (target === 'neon' && !migrationTarget) {
     throw new Error('Neon exige o target explícito da última migration autorizada.');
   }
+  if (target === 'neon' && !/^0(?:0[1-9]|10)_[a-z0-9_]+\.sql$/.test(migrationTarget)) {
+    throw new Error('OP-01 aguarda autorização para Neon development.');
+  }
   const client = new pg.Client({ ...clientConfigForTarget(target, connectionString),
     connectionTimeoutMillis: 3000, statement_timeout: 10000 });
   await client.connect();
