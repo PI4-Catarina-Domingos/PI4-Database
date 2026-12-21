@@ -13,7 +13,9 @@ SELECT
   c.nif,
   c.email,
   c.phone,
+  c.address,
   c.active,
+  c.created_at,
   COUNT(DISTINCT o.id) AS total_orders,
   COUNT(DISTINCT w.id) AS total_works,
   COUNT(DISTINCT o.doctor_name) AS distinct_doctors,
@@ -31,7 +33,7 @@ LEFT JOIN pi4.works w
 LEFT JOIN pi4.clinic_memberships cm
   ON cm.clinic_id = c.id
 WHERE ($3::uuid IS NULL OR c.id = $3::uuid)
-GROUP BY c.id, c.name, c.nif, c.email, c.phone, c.active
+GROUP BY c.id, c.name, c.nif, c.email, c.phone, c.address, c.active, c.created_at
 ORDER BY total_orders DESC, c.name ASC;
 
 -- 2. Distribuição de tipos de trabalho por clínica
