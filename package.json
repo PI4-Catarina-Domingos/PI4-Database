@@ -3,7 +3,7 @@
   "engines": { "node": ">=22.18.0 <25" },
   "scripts": {
     "migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
-    "test": "node --test test/migrate.test.mjs"
+    "test": "node --test test/migrate.test.mjs test/014_patient_details_odontogram.test.mjs"
   },
   "dependencies": { "pg": "^8.16.0" }
 }
