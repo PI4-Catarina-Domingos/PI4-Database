@@ -5,6 +5,8 @@ import {
   MIGRATION_ALIASES,
   migrate,
   checkOperationalBatch,
+  checkPatientOdontogramBatch,
+  ODONTOGRAM_014_TARGET,
   OP01_TARGET,
   assertNeonIdentity,
   clientConfigForTarget,
@@ -135,8 +137,27 @@ test('Neon exige um limite explícito antes de ligar', async () => {
 });
 
 test('Neon recusa lotes OP-01 incompletos e migrations futuras antes da ligação', async () => {
-  for (const name of ['011_patients.sql', '012_operational_workflow.sql', '014_future.sql']) {
+  for (const name of [
+    '011_patients.sql',
+    '012_operational_workflow.sql',
+    '014_future.sql',
+    '015_site_revisions.sql',
+    '016_access_events.sql',
+  ]) {
     await assert.rejects(migrate(neonUrl, undefined, 'neon', name), /não autorizado/);
+  }
+});
+
+test('Migration 014 na Neon aceita apenas base 001–013 completa ou repetição', () => {
+  checkPatientOdontogramBatch([ODONTOGRAM_014_TARGET]);
+  checkPatientOdontogramBatch([]);
+  for (const pending of [
+    ['013_operational_collaboration.sql', ODONTOGRAM_014_TARGET],
+    ['014_other.sql'],
+    [ODONTOGRAM_014_TARGET, '015_site_revisions.sql'],
+    ['015_site_revisions.sql'],
+  ]) {
+    assert.throws(() => checkPatientOdontogramBatch(pending), /Migration 014 exige/);
   }
 });
 
