@@ -6,12 +6,19 @@ import pg from 'pg';
 
 export const AUTHORIZED_NEON_BRANCH_ID = 'br-icy-hall-bjuudymk';
 export const OP01_TARGET = '013_operational_collaboration.sql';
+export const ODONTOGRAM_014_TARGET = '014_patient_details_odontogram.sql';
 const OP01_BATCH = ['011_patients.sql', '012_operational_workflow.sql', OP01_TARGET];
 
 export function checkOperationalBatch(pending) {
   if (pending.length && (pending.length !== OP01_BATCH.length ||
       pending.some((name, i) => name !== OP01_BATCH[i]))) {
     throw new Error('OP-01 exige a base 010 validada e o lote completo 011–013.');
+  }
+}
+
+export function checkPatientOdontogramBatch(pending) {
+  if (pending.length && (pending.length !== 1 || pending[0] !== ODONTOGRAM_014_TARGET)) {
+    throw new Error('Migration 014 exige a base 001–013 validada e apenas 014_patient_details_odontogram.sql pendente.');
   }
 }
 
@@ -137,7 +144,8 @@ export async function migrate(connectionString, directory = fileURLToPath(new UR
     throw new Error('Neon exige o target explícito da última migration autorizada.');
   }
   const operational = target === 'neon' && migrationTarget === OP01_TARGET;
-  if (target === 'neon' && !operational && !/^0(?:0[1-9]|10)_[a-z0-9_]+\.sql$/.test(migrationTarget)) {
+  const patientOdontogram = target === 'neon' && migrationTarget === ODONTOGRAM_014_TARGET;
+  if (target === 'neon' && !operational && !patientOdontogram && !/^0(?:0[1-9]|10)_[a-z0-9_]+\.sql$/.test(migrationTarget)) {
     throw new Error('Target não autorizado para Neon development.');
   }
   const client = new pg.Client({ ...clientConfigForTarget(target, connectionString),
@@ -185,6 +193,9 @@ export async function migrate(connectionString, directory = fileURLToPath(new UR
     }
     if (operational) {
       checkOperationalBatch(selectedNames.filter(name => !appliedCanonical.has(name)));
+    }
+    if (patientOdontogram) {
+      checkPatientOdontogramBatch(selectedNames.filter(name => !appliedCanonical.has(name)));
     }
     const applied = [];
     for (const name of selectedNames) {
