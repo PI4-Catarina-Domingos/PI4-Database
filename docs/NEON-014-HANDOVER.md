@@ -9,7 +9,17 @@
 
 ## 1. Estado Atual e Contexto
 
-O trabalho relativo à migração `014` (detalhes de pacientes e odontograma FDI) e à infraestrutura de staging Neon encontra-se totalmente implementado, testado e validado localmente.
+**Atualização P0.2 de 27/12/2026.** A 014 e os restantes ficheiros 001–016 estão intactos. A instalação e o provisionamento foram validados em PostgreSQL 18 local descartável. Falta a confirmação do estado da Neon. Os resultados da secção 3 são o registo histórico de 23/12.
+
+Para repetir o teste local no Windows, executar na raiz de PI4-Database, com as dependências Node instaladas e o repositório PI4-Django ao lado.
+
+```powershell
+npm.cmd test
+$env:POSTGRES_BIN = 'D:\PostgreSQL\18\bin'
+& '..\PI4-Django\.venv\Scripts\python.exe' test/staging_postgres.py
+```
+
+O teste cria um cluster isolado em loopback, simula o identificador da branch nesse cluster, executa o migrador e o psql reais e usa as verificações de ligação e os cenários HTTP do Django. Não requer credenciais Neon.
 
 - **Migração 014:** `migrations/014_patient_details_odontogram.sql` (SHA-256: `3bb518cf556f9474b84fa2985cbd2067099fce468dd61a142f4b2b795419df68`).
 - **Renumeração Local CMS/Access:** Migrações `015_site_revisions.sql` e `016_access_events.sql` mantêm-se bloqueadas na Neon Development (`br-icy-hall-bjuudymk`) através do gate em `scripts/migrate.mjs`.
@@ -21,7 +31,7 @@ O trabalho relativo à migração `014` (detalhes de pacientes e odontograma FDI
 
 1. **`migrations/014_patient_details_odontogram.sql`**: Adiciona colunas demográficas/clínicas em `pi4.patients`, restrição única de NIF por clínica, triggers de atualização (`updated_at`), tabela de definição dentária FDI (52 dentes: 32 permanentes + 20 decíduos/primários), tabela `pi4.patient_odontogram`, tabela `pi4.work_teeth`, regras de auditoria e privilégios de menor privilégio.
 2. **`scripts/migrate.mjs`**: Portão de segurança rigoroso para Neon Development (`br-icy-hall-bjuudymk`), validação do lote da migration `014`, controlo transacional com advisory lock `(412026, 1)`.
-3. **`scripts/migrate-staging.mjs`**: Migrador dedicado a Staging (`br-soft-pine-bjdi08p1`), validação estrita de URLs Neon, pré-flight checks de ledger limpo e ausência de dados de negócio, com suporte opcional a reconstrução limpa (`STAGING_CLEAN_RECONSTRUCTION=true`).
+3. O migrador `scripts/migrate-staging.mjs` confere a identidade, o histórico ordenado e os hashes de `scripts/staging-ledger.sql`. A reconstrução destrutiva foi removida. A antiga opção `STAGING_CLEAN_RECONSTRUCTION=true` é recusada.
 4. **`scripts/staging-runtime.sql`**: Provisionamento da role `pi4_runtime_staging` com privilégios restritos (escrita desativada no odontograma).
 5. **Testes Unitários**:
    - `test/migrate.test.mjs`
@@ -56,7 +66,7 @@ Executou-se o conjunto completo de testes (`npm.cmd test`):
 | **Branch Neon Autorizada** | `br-icy-hall-bjuudymk` | `br-soft-pine-bjdi08p1` |
 | **Base de Dados** | `neondb` (ou local `pi4_*`) | `neondb` estrito |
 | **Modelo de Execução** | Incremental (aplicação até `--to`) | Bootstrap completo ou migração até alvo |
-| **Validação Preflight** | Verifica histórico incremental e aliases | Exige ledger limpo / sem dados de negócio (ou `cleanReconstruction`) |
+| **Validação Preflight** | Verifica histórico incremental e aliases | Aceita instalação limpa ou histórico canónico verificado. Recusa objetos sem ledger válido e atualização pendente com dados de negócio. A repetição completa só confere o histórico e os ficheiros. |
 | **Advisory Lock ID** | `(412026, 1)` | `(412027, 2)` |
 
 ---
@@ -85,10 +95,31 @@ node scripts/migrate.mjs --to 014_patient_details_odontogram.sql
 ```
 
 ### Para Staging (`br-soft-pine-bjdi08p1`):
-```powershell
-# Definir $env:STAGING_DATABASE_URL com a connection string de staging
-node scripts/migrate-staging.mjs
+
+**Antes de qualquer escrita**, selecionar no painel o projeto `withered-term-06684353`, a branch indicada e a base `neondb`. Executar apenas o inventário de leitura com uma conta de gestão.
+
+```sql
+BEGIN READ ONLY;
+SELECT current_database(), current_setting('neon.branch_id', true) AS branch,
+       to_regclass('pi4.schema_migrations') AS ledger,
+       to_regrole('pi4_runtime_staging') AS runtime;
+SELECT count(*) AS tables_pi4 FROM pg_tables WHERE schemaname = 'pi4';
+COMMIT;
 ```
+
+Parar se a identidade não corresponder. Se existir ledger, consultar `SELECT name, sha256 FROM pi4.schema_migrations ORDER BY name` em modo de leitura e comparar com o manifesto. Tabelas preexistentes com ledger vazio exigem reconciliação separada. Não reconstruir o schema, nem preencher o ledger manualmente. Se já existir a role, verificar o seu estado antes de qualquer tentativa de provisionamento.
+
+Os comandos de alteração abaixo exigem autorização separada, inventário revisto e plano de recuperação. A execução de `staging-runtime.sql` restringe TEMP de PUBLIC em toda a base dedicada e EXECUTE de PUBLIC nas rotinas de pi4. Rever previamente o impacto nas outras roles. O script recusa roles anteriores sem a marca de gestão, roles com privilégios administrativos e ACLs incompatíveis. Usar psql 18 de forma interativa e uma ligação administrativa direta com TLS verificado. A primeira execução pede a senha com `\password`, sem a incluir no comando. Repetir não roda a senha.
+
+```powershell
+# STAGING_DATABASE_URL para o Node e um serviço libpq privado para o psql.
+node scripts/migrate-staging.mjs 016_access_events.sql
+if ($LASTEXITCODE) { throw 'Migração recusada. Rever inventário e ledger.' }
+psql -X 'service=pi4-staging-admin' -f scripts/staging-runtime.sql
+if ($LASTEXITCODE) { throw 'Provisionamento recusado. Rever permissões.' }
+```
+
+O nome `pi4-staging-admin` é um exemplo de serviço libpq local. A validação de privilégios de `scripts/staging-checks.sql` também pode ser executada isoladamente em modo de leitura depois do provisionamento. Manter a escrita do odontograma desativada.
 
 ---
 
