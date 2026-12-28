@@ -75,47 +75,7 @@ export function planStagingMigrations(expected, existing, target) {
 export async function applyStagingMigrations(client, directory = migrationsDirectory, target) {
   await client.query('BEGIN');
   try {
-    await client.query('SET LOCAL search_path = pg_catalog, pi4, pg_temp');
-    const existing = await checkStagingPreflight(client);
-    await client.query(await readFile(new URL('./staging-ledger.sql', import.meta.url), 'utf8'));
-    const expected = (await client.query('SELECT * FROM pg_temp.pi4_expected_migrations ORDER BY name')).rows;
-    const files = (await readdir(directory)).filter(n => n.endsWith('.sql')).sort();
-    if (files.length !== expected.length || files.some((file, i) => file !== expected[i].name)) {
-      throw new Error('Ficheiros de migration diferentes do manifesto de staging.');
-    }
-    const pending = planStagingMigrations(expected, existing, target);
-    const artifacts = new Map();
-    for (const { name, sha256 } of expected) {
-      const sql = await readFile(path.join(directory, name));
-      if (createHash('sha256').update(sql).digest('hex') !== sha256) {
-        throw new Error('Checksum local incompatível: ' + name);
-      }
-      artifacts.set(name, { sql: sql.toString('utf8'), sha256 });
-    }
-
-    // A verified replay must not scan business data. Never adopt an untracked schema.
-    if (pending.length && existing.length) {
-      const tables = await client.query(`
-        SELECT quote_ident(relname) AS name FROM pg_class
-        WHERE relnamespace = to_regnamespace('pi4') AND relkind IN ('r','p')
-          AND relname NOT IN ('schema_migrations', 'tooth_definitions')
-      `);
-      for (const { name } of tables.rows) {
-        if ((await client.query('SELECT 1 FROM pi4.' + name + ' LIMIT 1')).rowCount) {
-          throw new Error('Staging contém dados de negócio. Atualização automática recusada.');
-        }
-      }
-    }
-    if (!existing.length) {
-      await client.query('CREATE SCHEMA IF NOT EXISTS pi4');
-      await client.query(`CREATE TABLE IF NOT EXISTS pi4.schema_migrations (
-        name text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
-    }
-    for (const name of pending) {
-      const { sql, sha256 } = artifacts.get(name);
-      await client.query(sql);
-      await client.query('INSERT INTO pi4.schema_migrations(name, sha256) VALUES ($1, $2)', [name, sha256]);
-    }
+    const pending = await installStagingInTransaction(client, directory, target);
     await client.query('COMMIT');
     return pending;
   } catch (error) {
@@ -124,13 +84,58 @@ export async function applyStagingMigrations(client, directory = migrationsDirec
   }
 }
 
-export async function migrateStaging(connectionString, directory, migrationTarget, options = {}) {
-  if (options.cleanReconstruction || options.requireCleanLedger === false) {
-    throw new Error('Reconstrução ou omissão das validações não permitida.');
+// Recovery must include the schema rename, full installation and postconditions in one commit.
+// The same identity, ledger, file and checksum checks run on both paths.
+export async function installStagingInTransaction(client, directory = migrationsDirectory, target) {
+  if (client.getTransactionStatus() !== 'T') throw new Error('Transação de staging obrigatória.');
+  await client.query('SET LOCAL search_path = pg_catalog, pi4, pg_temp');
+  const existing = await checkStagingPreflight(client);
+  await client.query(await readFile(new URL('./staging-ledger.sql', import.meta.url), 'utf8'));
+  const expected = (await client.query('SELECT * FROM pg_temp.pi4_expected_migrations ORDER BY name')).rows;
+  const files = (await readdir(directory)).filter(n => n.endsWith('.sql')).sort();
+  if (files.length !== expected.length || files.some((file, i) => file !== expected[i].name)) {
+    throw new Error('Ficheiros de migration diferentes do manifesto de staging.');
   }
+  const pending = planStagingMigrations(expected, existing, target);
+  const artifacts = new Map();
+  for (const { name, sha256 } of expected) {
+    const sql = await readFile(path.join(directory, name));
+    if (createHash('sha256').update(sql).digest('hex') !== sha256) {
+      throw new Error('Checksum local incompatível: ' + name);
+    }
+    artifacts.set(name, { sql: sql.toString('utf8'), sha256 });
+  }
+
+  // A verified replay must not scan business data. Never adopt an untracked schema.
+  if (pending.length && existing.length) {
+    const tables = await client.query(`
+      SELECT quote_ident(relname) AS name FROM pg_class
+      WHERE relnamespace = to_regnamespace('pi4') AND relkind IN ('r','p')
+        AND relname NOT IN ('schema_migrations', 'tooth_definitions')
+    `);
+    for (const { name } of tables.rows) {
+      if ((await client.query('SELECT 1 FROM pi4.' + name + ' LIMIT 1')).rowCount) {
+        throw new Error('Staging contém dados de negócio. Atualização automática recusada.');
+      }
+    }
+  }
+  if (!existing.length) {
+    await client.query('CREATE SCHEMA IF NOT EXISTS pi4');
+    await client.query(`CREATE TABLE IF NOT EXISTS pi4.schema_migrations (
+      name text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
+  }
+  for (const name of pending) {
+    const { sql, sha256 } = artifacts.get(name);
+    await client.query(sql);
+    await client.query('INSERT INTO pi4.schema_migrations(name, sha256) VALUES ($1, $2)', [name, sha256]);
+  }
+  return pending;
+}
+
+export function stagingClient(connectionString) {
   const url = new URL(validateStagingTarget(connectionString));
   // Do not let connection-string options or inherited PGOPTIONS override TLS or identity.
-  const client = new pg.Client({
+  return new pg.Client({
     host: url.hostname, port: 5432, database: 'neondb',
     user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
     options: '-c search_path=pg_catalog,pi4,pg_temp',
@@ -139,6 +144,13 @@ export async function migrateStaging(connectionString, directory, migrationTarge
     connectionTimeoutMillis: 3000,
     statement_timeout: 10000,
   });
+}
+
+export async function migrateStaging(connectionString, directory, migrationTarget, options = {}) {
+  if (options.cleanReconstruction || options.requireCleanLedger === false) {
+    throw new Error('Reconstrução ou omissão das validações não permitida.');
+  }
+  const client = stagingClient(connectionString);
   await client.connect();
   try {
     return await applyStagingMigrations(client, directory, migrationTarget);
